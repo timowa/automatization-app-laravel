@@ -1,6 +1,7 @@
 
 services:
   app:
+    image: automatization-app-laravel-app
     build:
       context: .
       dockerfile: Dockerfile
@@ -54,6 +55,54 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+    
+  scheduler:
+    image: automatization-app-laravel-app
+    container_name: vk19-scheduler
+    restart: unless-stopped
+    working_dir: /var/www/html
+    user: "www-data"
+    command: ["php", "artisan", "schedule:work"]
+    volumes:
+      - ./:/var/www/html
+      - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
+      - laravel-views:/var/www/html/storage/framework/views
+    networks:
+      - vk19-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+      app:
+        condition: service_started
+
+  queue:
+    image: automatization-app-laravel-app
+    container_name: vk19-queue
+    restart: unless-stopped
+    working_dir: /var/www/html
+    user: "www-data"
+    command:
+      - php
+      - artisan
+      - queue:work
+      - database
+      - --sleep=3
+      - --tries=3
+      - --timeout=90
+      - --max-time=3600
+    stop_grace_period: 200s
+    volumes:
+      - ./:/var/www/html
+      - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
+      - laravel-views:/var/www/html/storage/framework/views
+    networks:
+      - vk19-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+      app:
+        condition: service_started
+
 
 volumes:
   mysql-data:
