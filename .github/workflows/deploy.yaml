@@ -14,21 +14,16 @@ jobs:
       - name: Deploy
         uses: appleboy/ssh-action@v1
         with:
-          host: rabota19vk.beget.tech
-          username: rabota19vk_timowa
+          host: 24it.biz
+          username: sftpuser
           password: ${{ secrets.SSH_PASSWORD }}
           port: 22
           script: |
-            export PATH=/home/r/rabota19vk/.local/bin:/usr/local/php/cgi/8.5/bin:$PATH
-
-            cd ~/24it.biz
-
-            git config --global --add safe.directory /home/r/rabota19vk/24it.biz
 
             git fetch origin
             git reset --hard origin/master
 
-            ~/.local/bin/composer install \
+            composer install \
               --no-interaction \
               --prefer-dist \
               --no-dev \
@@ -42,4 +37,4 @@ jobs:
             php artisan optimize
             php artisan vk:notify-changelog
 
-            /usr/local/php/cgi/8.5/bin/php ~/24it.biz/artisan queue:restart
+            php artisan queue:restart
