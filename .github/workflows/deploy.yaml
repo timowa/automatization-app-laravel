@@ -19,7 +19,7 @@ jobs:
           password: ${{ secrets.SSH_PASSWORD }}
           port: 22
           script: |
-            cd automatization-app-laravel
+            cd /opt/automatization-app/automatization-app-laravel
 
 
             git fetch origin
