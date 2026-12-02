@@ -7,6 +7,24 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Разработка JavaScript в Docker
+
+Из корня проекта на Windows:
+
+```bash
+docker compose up -d
+docker compose exec app npm ci
+docker compose exec app npm run dev
+```
+
+Оставьте последнюю команду работающей и откройте приложение на http://localhost:8080.
+Изменения в `resources/js/vk-auth.js` автоматически обновляют страницу; запускать
+`npm run build` после каждого изменения не нужно. Порт 5173 используется Vite.
+
+Зависимости npm внутри контейнера хранятся в отдельном томе `node-modules`,
+чтобы бинарные зависимости Linux не смешивались с зависимостями Windows.
+После изменения `package-lock.json` повторите `docker compose exec app npm ci`.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

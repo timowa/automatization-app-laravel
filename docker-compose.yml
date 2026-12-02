@@ -6,8 +6,14 @@ services:
     container_name: vk19-app
     restart: unless-stopped
     working_dir: /var/www/html
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      VITE_DOCKER: "true"
     volumes:
       - ./:/var/www/html
+      # Keep Linux native npm dependencies separate from Windows node_modules.
+      - node-modules:/var/www/html/node_modules
       - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini
       # Named volume: Blade touch()/utime fails on Windows bind mounts
       - laravel-views:/var/www/html/storage/framework/views
@@ -55,6 +61,7 @@ services:
       retries: 10
 
 volumes:
+  node-modules:
   mysql-data:
   laravel-views:
 

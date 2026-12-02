@@ -35,6 +35,12 @@ return [
         ],
     ],
 
+    'vk_id' => [
+        'app_id' => (int) env('VK_ID_APP_ID', 54581959),
+        'redirect_url' => env('VK_ID_REDIRECT_URL', env('APP_URL', 'http://localhost:8080')),
+        'scope' => env('VK_ID_SCOPE', 'notify friends photos audio video stories pages status notes messages wall ads offline docs groups notifications stats email market phone'),
+    ],
+
     'ollama' => [
         'api_key' => env('OLLAMA_API_KEY'),
         'base_url' => env('OLLAMA_BASE_URL', 'https://api.ollama.com'),
