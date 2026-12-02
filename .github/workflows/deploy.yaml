@@ -25,18 +25,18 @@ jobs:
             git fetch origin
             git reset --hard origin/master
 
-            composer install \
+            docker exec vk19-app composer install \
               --no-interaction \
               --prefer-dist \
               --no-dev \
               --optimize-autoloader
 
-            npm ci
-            npm run build
+            docker exec vk19-app npm ci
+            docker exec vk19-app npm run build
 
-            php artisan migrate --force
-            php artisan optimize:clear
-            php artisan optimize
-            php artisan vk:notify-changelog
+            docker exec vk19-app php artisan migrate --force
+            docker exec vk19-app php artisan optimize:clear
+            docker exec vk19-app php artisan optimize
+            docker exec vk19-app php artisan vk:notify-changelog
 
-            php artisan queue:restart
+            docker exec vk19-app php artisan queue:restart
