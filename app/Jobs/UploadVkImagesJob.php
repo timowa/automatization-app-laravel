@@ -12,6 +12,7 @@ use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Agent;
 use App\Models\OfferImage;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
 use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Vk\VkApiService;
@@ -54,6 +55,10 @@ class UploadVkImagesJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if (! $this->shouldHandleTask($task)) {
+            return;
+        }
+
+        if (! app(VkPostingGate::class)->check($task)) {
             return;
         }
 

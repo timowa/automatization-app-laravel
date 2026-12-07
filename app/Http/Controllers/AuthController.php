@@ -5,9 +5,17 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class AuthController extends Controller
 {
+    public function phpMyAdminSession(Request $request): Response
+    {
+        return response('', $request->session()->get('is_admin') ? 204 : 401, [
+            'Cache-Control' => 'no-store',
+        ]);
+    }
+
     public function loginForm(?string $error = null)
     {
         return view('login', compact('error'));
@@ -22,7 +30,13 @@ class AuthController extends Controller
         $adminPasswordHash = config('app.admin_password_hash', '');
 
         if ($login === $adminLogin && $adminPasswordHash !== '' && password_verify($password, $adminPasswordHash)) {
-            session(['is_admin' => true]);
+            $request->session()->regenerate(true);
+            $request->session()->put('is_admin', true);
+
+            if ($request->input('continue') === 'phpmyadmin') {
+                return redirect('/phpmyadmin/');
+            }
+
             return redirect('/agents');
         }
 
@@ -31,8 +45,8 @@ class AuthController extends Controller
 
     public function logout()
     {
-        session()->forget('is_admin');
-        session()->regenerate();
+        session()->forget(['is_admin', AgentOkController::SESSION_KEY]);
+        session()->regenerate(true);
 
         return redirect('/login');
     }

@@ -1,0 +1,462 @@
+<?php
+
+declare(strict_types=1);
+
+use App\DTO\OfferChanged;
+use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
+use App\Enums\ScenarioType;
+use App\Events\OfferCreatedEvent;
+use App\Jobs\CreateOkPostJob;
+use App\Jobs\CreateVkLoopStoryJob;
+use App\Jobs\CreateVkPostJob;
+use App\Jobs\SendOfferChannel;
+use App\Jobs\UploadVkImagesJob;
+use App\Listeners\ProcessOfferListener;
+use App\Logging\StructuredJsonFormatter;
+use App\Models\Agent;
+use App\Models\Offer;
+use App\Models\OfferChannelRun;
+use App\Models\Publication;
+use App\Models\VkLoopStory;
+use App\Models\VkUser;
+use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Posting\ChannelHandler;
+use App\Services\Vk\FakeVkApiService;
+use App\Services\Vk\VkApiService;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Monolog\Handler\TestHandler;
+use Symfony\Component\Process\Process;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+final class TestPostingChannel implements ChannelHandler
+{
+    public array $sent = [];
+
+    public bool $fail = false;
+
+    public function connected(Agent $agent): bool
+    {
+        return true;
+    }
+
+    public function supports(string $operation): bool
+    {
+        return $operation === 'post';
+    }
+
+    public function plan(OfferChanged $change, Builder $history): ?array
+    {
+        $scenario = $change->previous === null ? 'sale'
+            : ($history->where('scenario', 'sale')->exists() ? 'price_changed' : null);
+
+        return $scenario === null ? null : [
+            'scenario' => $scenario,
+            'actions' => [
+                ['id' => 'post', 'operation' => 'post', 'destination' => 'profile'],
+                ['id' => 'comment', 'operation' => 'comment', 'destination' => 'profile', 'depends_on' => ['post']],
+                ['id' => 'repost', 'operation' => 'repost', 'destination' => 'group', 'depends_on' => ['post']],
+            ],
+        ];
+    }
+
+    public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key): string
+    {
+        if ($this->fail) {
+            throw new RuntimeException('Secret error must stay private');
+        }
+
+        $this->sent[$key] = [$operation, $destination, $dependencies];
+
+        return 'external-'.$offer->id;
+    }
+}
+
+beforeEach(function (): void {
+    $this->vk = new FakeVkApiService;
+    $this->app->instance(VkApiService::class, $this->vk);
+    $this->second = new TestPostingChannel;
+    $this->app->instance(TestPostingChannel::class, $this->second);
+    config(['posting.channels.test' => [
+        'label' => 'Тестовый канал',
+        'enabled' => true,
+        'default' => true,
+        'handler' => TestPostingChannel::class,
+    ]]);
+});
+
+function postingAgent(string $phone = '79953742476', bool $vk = true): Agent
+{
+    $factory = Agent::factory();
+
+    return ($vk ? $factory->has(VkUser::factory(), 'vkUser') : $factory)->create(['phone' => $phone]);
+}
+
+function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив'): Offer
+{
+    $test->withHeader('Authorization', 'Bearer '.config('app.api_key'))->postJson('/offer', ['offers' => [[
+        'id' => 53226,
+        'code' => $code,
+        'created' => 1784707652,
+        'updated' => 1784707652,
+        'url' => 'https://example.test/offer/53226',
+        'category' => 'квартира',
+        'deal' => 'продажа',
+        'status' => $status,
+        'stage' => 3,
+        'price' => $price,
+        'rooms' => 2,
+        'totalArea' => '51.6',
+        'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
+        'agent' => ['phone' => '+'.$agent->phone, 'name' => $agent->name],
+        'photos' => [],
+    ]]])->assertOk();
+
+    return Offer::latest('id')->firstOrFail();
+}
+
+function postingRun(Offer $offer, string $channel): OfferChannelRun
+{
+    return $offer->channelRuns()->where('channel', $channel)->firstOrFail();
+}
+
+it('processes the same webhook snapshot through VK and a channel that only posts', function (): void {
+    $offer = sendPostingOffer($this, postingAgent());
+
+    $this->assertDatabaseCount('offers', 1);
+    expect($offer->channelRuns()->count())->toBe(2)
+        ->and($offer->channelRuns()->whereIn('state', ['vk_tasks', 'success'])->count())->toBe(2)
+        ->and($offer->publication->scenario)->toBe(ScenarioType::SALE)
+        ->and($offer->publication->tasks)->toHaveCount(6)
+        ->and(array_column($this->vk->calls, 'method'))->toContain('wallPost')
+        ->and(array_values($this->second->sent))->toBe([['post', 'profile', []]])
+        ->and(postingRun($offer, 'test')->results)->toBe(['post' => 'external-'.$offer->id]);
+});
+
+it('keeps publication history isolated in both directions', function (): void {
+    $agent = postingAgent(vk: false);
+    $first = sendPostingOffer($this, $agent);
+
+    expect($first->publication)->toBeNull()->and(postingRun($first, 'test')->state)->toBe('success');
+    VkUser::factory()->create(['agent_id' => $agent->id]);
+    $next = sendPostingOffer($this, $agent, price: 600000);
+    expect($next->publication)->toBeNull()->and(postingRun($next, 'test')->scenario)->toBe('price_changed');
+
+    config(['posting.channels.test.enabled' => false]);
+    $vkOnly = sendPostingOffer($this, $agent, '217-101');
+    expect($vkOnly->publication->scenario)->toBe(ScenarioType::SALE);
+    config(['posting.channels.test.enabled' => true]);
+    $next = sendPostingOffer($this, $agent, '217-101', 600000);
+
+    expect($next->publication->scenario)->toBe(ScenarioType::PRICE_CHANGED)
+        ->and(postingRun($next, 'test')->state)->toBe('skipped');
+});
+
+it('reports channels separately and retries only the channel that failed', function (): void {
+    $this->second->fail = true;
+    $offer = sendPostingOffer($this, postingAgent());
+    $run = postingRun($offer, 'test');
+    $posts = collect($this->vk->calls)->where('method', 'wallPost')->count();
+
+    $this->withSession(['is_admin' => true])->get("/offers/{$offer->id}/status")
+        ->assertOk()->assertJsonFragment(['channel' => 'test', 'state' => 'failed', 'reason' => 'Не удалось отправить публикацию'])
+        ->assertJsonFragment(['channel' => 'vk'])->assertDontSee('Secret error');
+
+    $this->second->fail = false;
+    $this->from('/offers')->post(route('offers.channels.retry', [$offer, 'test']))->assertRedirect('/offers');
+    expect($run->refresh()->state)->toBe('success')
+        ->and(collect($this->vk->calls)->where('method', 'wallPost')->count())->toBe($posts)
+        ->and($this->second->sent)->toHaveCount(1);
+});
+
+it('enforces global and personal permissions without interrupting the other channel', function (): void {
+    $one = postingAgent();
+    $two = postingAgent('79959999999');
+    $this->withSession(['is_admin' => true])->post(route('agents.posting.update', [$one, 'vk']), ['enabled' => '0'])->assertRedirect();
+    $disabled = sendPostingOffer($this, $one);
+    $enabled = sendPostingOffer($this, $two, '217-101');
+    expect($disabled->publication)->toBeNull()->and($enabled->publication)->not->toBeNull()
+        ->and(postingRun($disabled, 'test')->state)->toBe('success');
+
+    config(['posting.channels.vk.enabled' => false]);
+    $other = sendPostingOffer($this, $two, '217-102');
+    expect($other->publication)->toBeNull()->and(postingRun($other, 'test')->state)->toBe('success');
+    config(['posting.channels.vk.enabled' => true]);
+    $this->artisan('posting:recover')->assertSuccessful();
+    expect($other->refresh()->publication)->toBeNull();
+});
+
+it('blocks queued and manually retried VK tasks and stops cyclic stories after switching off', function (): void {
+    Queue::fake([CreateVkPostJob::class, CreateVkLoopStoryJob::class]);
+    $agent = postingAgent();
+    $offer = sendPostingOffer($this, $agent);
+    $queued = $offer->publication->tasks()->where('type', PublicationTaskType::VK_POST)->firstOrFail();
+    $loopTask = $offer->publication->tasks()->where('type', PublicationTaskType::VK_LOOP_STORY)->firstOrFail();
+    $loop = VkLoopStory::create(['offer_id' => $offer->id, 'task_id' => $loopTask->id, 'is_active' => true]);
+    expect($queued->status)->toBe(PublicationTaskStatus::QUEUED);
+    config(['posting.channels.vk.enabled' => false]);
+    $this->app->call([new CreateVkPostJob($queued->id), 'handle']);
+    expect($queued->refresh()->status)->toBe(PublicationTaskStatus::FAILED)
+        ->and($queued->error)->toBe('Автопубликация выключена для канала');
+    $this->artisan('publication:task-repeat', ['taskId' => $queued->id])->assertFailed();
+    $this->withSession(['is_admin' => true])->postJson("/offers/{$offer->id}/retry")->assertUnprocessable();
+    $this->artisan('vk:publish-loop-stories')->assertSuccessful();
+    expect($loop->refresh()->is_active)->toBeFalse()
+        ->and($this->vk->calls)->toBe([])
+        ->and(postingRun($offer, 'test')->state)->toBe('success');
+});
+
+it('recovers persisted work after listener delivery and VK enqueue failures without rebuilding the plan', function (): void {
+    Event::fake([OfferCreatedEvent::class]);
+    $offer = sendPostingOffer($this, postingAgent());
+    expect((bool) $offer->posting_pending)->toBeTrue();
+    Event::assertDispatched(OfferCreatedEvent::class);
+
+    $realBus = Bus::getFacadeRoot();
+    $bus = Bus::partialMock();
+    $bus->shouldReceive('dispatchNow')->andReturnUsing($realBus->dispatchNow(...));
+    $bus->shouldReceive('dispatch')->andReturnUsing(function ($job) use ($realBus) {
+        if ($job instanceof UploadVkImagesJob) {
+            throw new RuntimeException('Queue unavailable');
+        }
+
+        return $realBus->dispatch($job);
+    });
+
+    $this->artisan('posting:recover')->assertSuccessful();
+    $run = postingRun($offer, 'vk');
+    $publicationId = $run->publication_id;
+    expect($offer->publication->tasks()->where('status', PublicationTaskStatus::PENDING)->count())->toBe(1)
+        ->and(postingRun($offer, 'test')->state)->toBe('success');
+
+    Bus::swap($realBus);
+    $event = new OfferCreatedEvent(null, $offer->id);
+    $this->app->make(ProcessOfferListener::class)->handle($event);
+    $this->app->make(ProcessOfferListener::class)->handle($event);
+    $this->artisan('posting:recover')->assertSuccessful();
+
+    $this->assertDatabaseCount('publications', 1);
+    expect($run->refresh()->publication_id)->toBe($publicationId)
+        ->and($offer->channelRuns()->count())->toBe(2)
+        ->and($offer->publication->tasks()->count())->toBe(6)
+        ->and($this->second->sent)->toHaveCount(1)
+        ->and(collect($this->vk->calls)->where('method', 'wallPost')->count())->toBe(1);
+});
+
+it('publishes a listing with photos to OK without a VK account', function (): void {
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'private-token', 'expires_at' => now()->addHour()]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(
+        new Client(['handler' => HandlerStack::create($mock = new MockHandler([
+            new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["first"]}'),
+            new Response(200, [], '{"photos":{"first":{"token":"photo-token"}}}'),
+            new Response(200, [], '"123456789"'),
+        ]))]),
+    ));
+    config(['posting.channels.ok.enabled' => false, 'posting.channels.test.enabled' => false]);
+    $this->withSession(['is_admin' => true])->get(route('agents.edit', $agent->id))
+        ->assertOk()
+        ->assertSee('Автопубликация выключена для канала')
+        ->assertDontSee('Публикация пока недоступна');
+    config(['posting.channels.ok.enabled' => true]);
+    $this->withSession(['is_admin' => true])->post(route('agents.posting.update', [$agent, 'ok']), ['enabled' => '1']);
+    $this->get(route('agents.edit', $agent->id))->assertOk()->assertDontSee('private-token');
+    Queue::fake([CreateOkPostJob::class]);
+    $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8));
+    $imageUrl = 'https://kyzyl.brokerplus.ru/images/listing.jpg';
+    $offer->images()->create(['original_url' => $imageUrl, 'sort_order' => 0]);
+    Http::fake([$imageUrl => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
+
+    $run = postingRun($offer, 'ok');
+    expect($run->state)->toBe('pending');
+    Queue::assertPushed(CreateOkPostJob::class, 1);
+    $job = new CreateOkPostJob($run->id);
+    $this->app->call([$job, 'handle']);
+    $run->update(['state' => 'pending', 'results' => null]);
+    $this->app->call([$job, 'handle']);
+
+    parse_str((string) $mock->getLastRequest()->getBody(), $parameters);
+    $attachment = json_decode($parameters['attachment'], true, flags: JSON_THROW_ON_ERROR);
+    expect($run->refresh()->state)->toBe('success')
+        ->and($run->results)->toBe(['post' => '123456789'])
+        ->and($parameters['method'])->toBe('mediatopic.post')
+        ->and($parameters['type'])->toBe('USER')
+        ->and($attachment['media'][0]['text'])->toContain('Калинина')
+        ->and($attachment['media'][1])->toBe(['type' => 'photo', 'list' => [['id' => 'photo-token']]])
+        ->and($this->vk->calls)->toBe([]);
+    Http::assertSentCount(1);
+});
+
+it('logs the OK API error and publication context without the access token', function (): void {
+    $agent = postingAgent(vk: false);
+    $token = 'private-ok-test-token';
+    $agent->okAccount()->create(['access_token' => $token, 'expires_at' => now()->addHour()]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(
+        new Client(['handler' => HandlerStack::create(new MockHandler([
+            new Response(403, [], json_encode([
+                'error_code' => 200,
+                'error_msg' => 'Permission denied for '.$token,
+                'error_field' => 'type',
+            ], JSON_THROW_ON_ERROR)),
+        ]))]),
+    ));
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $logger = Log::channel('ok')->getLogger();
+    $log = new TestHandler(bubble: false);
+    $log->setFormatter(new StructuredJsonFormatter(logChannel: 'ok'));
+    $logger->pushHandler($log);
+
+    $offer = sendPostingOffer($this, $agent, 'ok-error-'.Str::random(8));
+    $run = postingRun($offer, 'ok');
+    $records = $log->getRecords();
+
+    expect($run->state)->toBe('failed')
+        ->and($run->reason)->toBe('Не удалось отправить публикацию')
+        ->and($records)->toHaveCount(1)
+        ->and($records[0]->context)->toMatchArray([
+            'run_id' => $run->id,
+            'offer_id' => $offer->id,
+            'agent_id' => $agent->id,
+            'channel' => 'ok',
+            'action_operation' => 'post',
+            'operation' => 'mediatopic.post',
+            'destination' => 'profile',
+            'http_status' => 403,
+            'ok_error_code' => 200,
+            'ok_error_message' => 'Permission denied for [redacted]',
+            'ok_error_field' => 'type',
+        ])
+        ->and($records[0]->formatted)->toContain('"exception_message":"OK API returned error 200."')
+        ->toContain('"ok_error_message":"Permission denied for [redacted]"')
+        ->not->toContain($token);
+});
+
+it('rolls back a VK publication if preparation fails before linking it to the run', function (): void {
+    Publication::created(function (): void {
+        throw new RuntimeException('Failure between publication insert and run link');
+    });
+
+    try {
+        $agent = postingAgent();
+        $offer = sendPostingOffer($this, $agent);
+    } finally {
+        Publication::flushEventListeners();
+    }
+
+    expect($offer->publication)->toBeNull()
+        ->and(postingRun($offer, 'vk')->state)->toBe('planning_failed')
+        ->and(postingRun($offer, 'test')->state)->toBe('success');
+    $this->assertDatabaseCount('publication_tasks', 0);
+
+    $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'vk']))->assertRedirect();
+    $this->artisan('posting:recover')->assertSuccessful();
+    expect(postingRun($offer, 'vk')->publication_id)->toBe($offer->fresh()->publication->id)
+        ->and($this->second->sent)->toHaveCount(1);
+    $this->assertDatabaseCount('publications', 1);
+});
+
+it('rechecks a queued second-channel action against its own personal setting', function (): void {
+    Queue::fake([SendOfferChannel::class]);
+    $agent = postingAgent();
+    $offer = sendPostingOffer($this, $agent);
+    $run = postingRun($offer, 'test');
+    $this->withSession(['is_admin' => true])->post(route('agents.posting.update', [$agent, 'test']), ['enabled' => '0']);
+    $this->app->call([new SendOfferChannel($run->id), 'handle']);
+
+    expect($run->refresh()->state)->toBe('skipped')
+        ->and($run->reason)->toBe('Автопубликация выключена для агента')
+        ->and($this->second->sent)->toBe([])
+        ->and(array_column($this->vk->calls, 'method'))->toContain('wallPost');
+});
+
+it('keeps internal story cleanup running while VK posting is disabled', function (): void {
+    $agent = postingAgent();
+    $offer = sendPostingOffer($this, $agent);
+    $task = $offer->publication->tasks()->where('type', PublicationTaskType::VK_LOOP_STORY)->firstOrFail();
+    $loop = VkLoopStory::create(['offer_id' => $offer->id, 'task_id' => $task->id, 'is_active' => true]);
+    $this->vk->reset();
+    config(['posting.channels.vk.enabled' => false]);
+    $booked = sendPostingOffer($this, $agent, status: 'бронь');
+
+    expect($booked->publication->tasks->pluck('type')->all())->toBe([PublicationTaskType::VK_END_LOOP_STORY])
+        ->and($loop->refresh()->is_active)->toBeFalse()
+        ->and($this->vk->calls)->toBe([]);
+});
+
+it('creates one durable VK plan when two processes handle the same event', function (): void {
+    $database = tempnam(sys_get_temp_dir(), 'posting-race-');
+    $start = $database.'.start';
+    $processes = [];
+    // SQLite takes its write lock at the transaction boundary for this test.
+    $bootstrap = <<<'CODE'
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.url' => null,
+            'database.connections.sqlite.database' => $argv[1],
+            'database.connections.sqlite.busy_timeout' => 5000,
+            'database.connections.sqlite.transaction_mode' => 'IMMEDIATE',
+            'queue.default' => 'database',
+            'queue.connections.database.connection' => 'sqlite',
+        ]);
+        CODE;
+    $process = fn (string $code) => new Process(
+        [PHP_BINARY, '-r', $bootstrap."\n".$code, $database],
+        base_path(),
+        ['APP_ENV' => 'testing', 'APP_ROUTES_CACHE' => $database.'.routes', 'APP_CONFIG_CACHE' => $database.'.config'],
+        timeout: 15,
+    );
+
+    try {
+        $process(<<<'CODE'
+            Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+            $agent = App\Models\Agent::factory()->has(App\Models\VkUser::factory(), 'vkUser')->create();
+            App\Models\Offer::factory()->create(['agent_id' => $agent->id, 'posting_pending' => true]);
+            CODE)->mustRun();
+
+        $deliver = <<<'CODE'
+            while (! file_exists($argv[1].'.start')) {
+                usleep(1000);
+            }
+            $app->make(App\Listeners\ProcessOfferListener::class)->handle(new App\Events\OfferCreatedEvent(null, 1));
+            CODE;
+        foreach (range(1, 2) as $worker) {
+            $processes[$worker] = $process($deliver);
+            $processes[$worker]->start();
+        }
+        touch($start);
+        foreach ($processes as $worker) {
+            expect($worker->wait())->toBe(0, $worker->getErrorOutput());
+        }
+
+        $pdo = new PDO('sqlite:'.$database);
+        expect((int) $pdo->query("select count(*) from offer_channel_runs where channel = 'vk'")->fetchColumn())->toBe(1)
+            ->and((int) $pdo->query('select count(*) from publications')->fetchColumn())->toBe(1)
+            ->and((int) $pdo->query('select count(*) from publication_tasks')->fetchColumn())->toBe(6)
+            ->and((int) $pdo->query('select count(*) from jobs')->fetchColumn())->toBe(1);
+    } finally {
+        foreach ($processes as $worker) {
+            $worker->stop();
+        }
+        foreach ([$start, $database] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+});

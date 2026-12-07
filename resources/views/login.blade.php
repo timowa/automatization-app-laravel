@@ -14,6 +14,9 @@
 
             <form action="/login" method="POST">
                 @csrf
+                @if (request()->input('continue') === 'phpmyadmin')
+                    <input type="hidden" name="continue" value="phpmyadmin">
+                @endif
                 <div class="mb-4">
                     <label for="login" class="block text-sm font-medium mb-1">Логин</label>
                     <input type="text" id="login" name="login" required autofocus class="w-full border rounded px-3 py-2">

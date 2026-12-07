@@ -13,6 +13,7 @@ use App\Helpers\PublicationTaskDependencyResolver;
 use App\Interfaces\VkStoriesTemplateInterface;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
@@ -55,6 +56,10 @@ class CreateVkLoopStoryJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(VkPostingGate::class)->check($task)) {
             return;
         }
 

@@ -13,6 +13,7 @@
         "intervention/image": "^4.1",
         "laravel/framework": "^13.8",
         "laravel/tinker": "^3.0",
+        "timowae/ok-php-sdk": "@dev",
         "vkcom/vk-php-sdk": "^5.131"
     },
     "require-dev": {
@@ -22,6 +23,7 @@
         "laravel/pint": "^1.27",
         "mockery/mockery": "^1.6",
         "nunomaduro/collision": "^8.6",
+        "pestphp/pest": "^4.0",
         "phpunit/phpunit": "^12.5.12"
     },
     "autoload": {
@@ -90,5 +92,10 @@
         }
     },
     "minimum-stability": "stable",
-    "prefer-stable": true
+    "prefer-stable": true,
+    "repositories": [{
+        "name": "ok-php-sdk",
+        "type": "path",
+        "url": "packages/ok-php-sdk"
+    }]
 }

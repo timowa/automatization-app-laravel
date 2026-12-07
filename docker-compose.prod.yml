@@ -28,6 +28,7 @@ services:
     volumes:
       - ./:/var/www/html:ro
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx/phpmyadmin.locations.conf:/etc/nginx/server-includes/phpmyadmin.locations.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/certbot:/var/www/certbot:ro
     networks:
@@ -56,6 +57,20 @@ services:
       retries: 10
       start_period: 30s
     
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    restart: unless-stopped
+    environment:
+      PMA_HOST: mysql
+      PMA_ABSOLUTE_URI: ${APP_URL:-https://localhost}/phpmyadmin/
+    volumes:
+      - ./docker/phpmyadmin/config.user.inc.php:/etc/phpmyadmin/config.user.inc.php:ro
+    networks:
+      - vk19-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   scheduler:
     image: automatization-app-laravel-app
     container_name: vk19-scheduler

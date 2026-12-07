@@ -64,6 +64,32 @@ final class OfferHealthStatusResolver
             ];
         }
 
+        $runs = $offer->channelRuns;
+        if ($offer->posting_pending || $runs->contains(fn ($run) => in_array($run->state, ['pending', 'planning'], true))) {
+            return [
+                'status' => self::STATUS_PROCESSING,
+                'tooltip' => 'Публикации ещё выполняются',
+                'can_retry' => $canRetry,
+            ];
+        }
+
+        $channelFailed = $runs->contains(fn ($run) => in_array($run->state, ['failed', 'planning_failed'], true));
+        if ($channelFailed && $failedTasks->isEmpty() && $inProgress->isEmpty()) {
+            return [
+                'status' => self::STATUS_WARNING,
+                'tooltip' => 'На одной или нескольких площадках произошла ошибка',
+                'can_retry' => false,
+            ];
+        }
+
+        if ($publication === null && $runs->contains('state', 'success')) {
+            return [
+                'status' => self::STATUS_OK,
+                'tooltip' => 'Публикация выполнена',
+                'can_retry' => false,
+            ];
+        }
+
         if ($publication === null || $tasks->isEmpty()) {
             return [
                 'status' => self::STATUS_WARNING,

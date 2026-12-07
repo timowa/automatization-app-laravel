@@ -7,6 +7,20 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## phpMyAdmin для локальной разработки
+
+Запустите `docker compose up -d phpmyadmin`. Docker Compose также запустит MySQL, если он ещё не запущен.
+
+Откройте [phpMyAdmin](http://127.0.0.1:8081) и войдите под пользователем MySQL из `docker-compose.yml` (`MYSQL_USER` и `MYSQL_PASSWORD`). Если пароль в существующей базе менялся, используйте действующий пароль.
+
+## phpMyAdmin на сервере
+
+phpMyAdmin открывается по прямому адресу `/phpmyadmin/` на HTTPS-домене админки. Если сессия админки закончилась, сначала откроется форма входа Laravel. Затем phpMyAdmin запросит логин и пароль MySQL. Используйте отдельного пользователя MySQL с нужными правами на базу.
+
+В серверном `.env` задайте `APP_URL` с адресом админки на HTTPS без завершающего слеша и `SESSION_SECURE_COOKIE=true`. Включите `include /etc/nginx/server-includes/*.locations.conf;` в блоке `server` Nginx, который обслуживает админку по HTTPS. В репозитории `default.conf` содержит HTTP-блок, который отклоняет доступ к phpMyAdmin. Если HTTPS завершается на другом прокси, настройте HTTPS до этого Nginx, чтобы проверка выполнялась на защищённом соединении.
+
+После обновления конфигурации пересоздайте контейнеры командой `docker compose -f docker-compose.prod.yml up -d phpmyadmin nginx`. Для проверки откройте адрес в приватном окне. Должна появиться форма Laravel, а после входа — форма MySQL. После выхода из Laravel обновление страницы phpMyAdmin должно снова отправить на вход в админку.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

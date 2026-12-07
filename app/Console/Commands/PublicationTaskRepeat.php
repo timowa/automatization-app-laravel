@@ -6,6 +6,9 @@ use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -21,28 +24,36 @@ class PublicationTaskRepeat extends Command
      */
     public function handle(
         JobResolver $jobResolver,
+        VkPostingGate $gate,
     )
     {
-        $taskId = $this->argument('taskId');
-        $task = PublicationTask::findOrFail($taskId);
+        return DB::transaction(function () use ($jobResolver, $gate): int {
+            $task = PublicationTask::lockForUpdate()->findOrFail($this->argument('taskId'));
+            if ($task->status === PublicationTaskStatus::SUCCESS) {
+                $this->info('Задача уже выполнена');
 
-        if (!$task) {
-            $this->error('PublicationTask не найден');
-            return;
-        }
+                return self::SUCCESS;
+            }
 
-        $this->info("Повторяем task #{$taskId}");
+            if ($task->status !== PublicationTaskStatus::FAILED) {
+                $this->error('Повтор доступен для задачи с ошибкой');
 
+                return self::FAILURE;
+            }
 
-        $task->update([
-            'status' => PublicationTaskStatus::QUEUED,
-            'error' => null
-        ]);
+            if (($reason = $gate->reason($task)) !== null) {
+                $this->error($reason);
 
-        $job = $jobResolver->resolve($task->type);
+                return self::FAILURE;
+            }
 
-        $job::dispatch($task->id);
+            $this->info("Повторяем task #{$task->id}");
+            $task->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
+            $job = $jobResolver->resolve($task->type);
+            Bus::dispatch((new $job($task->id))->beforeCommit());
+            $this->info("Task #{$task->id} поставлен в очередь");
 
-        $this->info("Task #{$taskId} поставлен в очередь");
+            return self::SUCCESS;
+        });
     }
 }

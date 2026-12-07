@@ -103,6 +103,9 @@ return [
 
     'store' => env('SESSION_STORE'),
 
+    // Keep session locks on the filesystem when the sessions themselves are stored there.
+    'block_store' => env('SESSION_BLOCK_STORE', env('SESSION_DRIVER', 'database') === 'file' ? 'file' : null),
+
     /*
     |--------------------------------------------------------------------------
     | Session Sweeping Lottery

@@ -7,8 +7,7 @@
     <link rel="stylesheet" href="https://cdn.datatables.net/buttons/3.2.2/css/buttons.dataTables.min.css">
     <style>
         .offer-status-icon,
-        .offer-status-loader,
-        .task-status-icon {
+        .offer-status-loader {
             cursor: pointer;
             position: relative;
             display: inline-flex;
@@ -177,10 +176,23 @@
             background: #f9fafb;
             padding: 0.75rem 1rem;
         }
+        .offer-tasks-scroll {
+            max-height: min(18rem, 55vh);
+            overflow: auto;
+        }
+
+        .offer-tasks-scroll thead th {
+            position: sticky;
+            top: 0;
+            background: #f9fafb;
+        }
     </style>
 @endpush
 
 @section('content')
+    @if (session('posting_status'))
+        <p role="status" class="mb-3 text-sm">{{ session('posting_status') }}</p>
+    @endif
     <h2 class="text-xl font-bold mb-4">Офферы</h2>
 
     <form method="GET" action="/offers" class="bg-white rounded shadow p-4 mb-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
@@ -315,6 +327,19 @@
                                         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
                                     </svg>
                                 </span>
+                                <div class="offer-channel-results space-y-1 text-xs">
+                                    @foreach ($row['channels'] as $channel)
+                                        <div>
+                                            <span>{{ $channel['label'] }} · {{ $channel['status'] }}{{ $channel['reason'] ? ' · '.$channel['reason'] : '' }}</span>
+                                            @if ($channel['retry_url'])
+                                                <form method="POST" action="{{ $channel['retry_url'] }}">
+                                                    @csrf
+                                                    <button class="underline">Повторить отправку</button>
+                                                </form>
+                                            @endif
+                                        </div>
+                                    @endforeach
+                                </div>
                                 <span class="offer-retry-slot">
                                     @if ($health['can_retry'])
                                         <button type="button" class="offer-retry text-xs text-gray-500 hover:text-gray-800 underline" data-offer-id="{{ $offer->id }}">повторить</button>
@@ -414,15 +439,22 @@ document.addEventListener('DOMContentLoaded', function () {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
 
+    const taskChannelIcons = new Map([
+        ['vk', '<img class="h-4 w-4 shrink-0" src="{{ asset('icons/vk.svg') }}" alt="ВКонтакте">'],
+        ['ok', '<img class="h-4 w-4 shrink-0" src="{{ asset('icons/ok.svg') }}" alt="Одноклассники">'],
+    ]);
+
     const taskStatusIcon = (task) => {
         let svg = `<svg class="w-4 h-4 text-gray-400 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
         if (task.status === 'success') {
             svg = `<svg class="w-4 h-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>`;
+        } else if (task.status === 'skipped') {
+            svg = '<span class="text-gray-500">—</span>';
         } else if (task.status === 'failed') {
             svg = `<svg class="w-4 h-4 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>`;
         }
 
-        return `<span class="task-status-icon" data-tooltip="${escapeAttr(task.tooltip || task.status_label)}">${svg}</span>`;
+        return `<span class="inline-flex" title="${escapeAttr(task.tooltip || task.status_label)}">${svg}</span>`;
     };
 
     const renderTasksHtml = (tasks) => {
@@ -432,27 +464,35 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const rows = tasks.map((task) => `
             <tr>
-                <td class="px-2 py-1 text-gray-500">${task.id ?? '—'}</td>
+                <td class="px-2 py-1 text-gray-500">${escapeAttr(task.id ?? '—')}</td>
                 <td class="px-2 py-1">${taskStatusIcon(task)}</td>
-                <td class="px-2 py-1">${task.title}</td>
-                <td class="px-2 py-1 text-gray-600">${task.status_label}</td>
-                <td class="px-2 py-1 whitespace-nowrap">${task.finished_at}</td>
+                <td class="px-2 py-1">
+                    <div class="flex items-center gap-2">
+                        ${taskChannelIcons.get(task.channel) ?? ''}
+                        <span>${escapeAttr(task.title)}</span>
+                    </div>
+                    ${task.channel !== 'vk' && task.error ? `<div class="mt-1 text-xs text-gray-600">${escapeAttr(task.error)}</div>` : ''}
+                </td>
+                <td class="px-2 py-1 text-gray-600">${escapeAttr(task.status_label)}</td>
+                <td class="px-2 py-1 whitespace-nowrap">${escapeAttr(task.finished_at)}</td>
             </tr>
         `).join('');
 
         return `
-            <table class="min-w-[32rem] text-sm">
-                <thead>
-                    <tr class="text-left text-gray-500">
-                        <th class="px-2 py-1">ID</th>
-                        <th class="px-2 py-1">Статус</th>
-                        <th class="px-2 py-1">Задача</th>
-                        <th class="px-2 py-1">Состояние</th>
-                        <th class="px-2 py-1">Дата</th>
-                    </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-            </table>
+            <div class="offer-tasks-scroll" tabindex="0" role="region" aria-label="Задачи по объекту">
+                <table class="min-w-[32rem] text-sm">
+                    <thead>
+                        <tr class="text-left text-gray-500">
+                            <th class="px-2 py-1">ID</th>
+                            <th class="px-2 py-1">Статус</th>
+                            <th class="px-2 py-1">Задача</th>
+                            <th class="px-2 py-1">Состояние</th>
+                            <th class="px-2 py-1">Дата</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
         `;
     };
 
@@ -469,8 +509,19 @@ document.addEventListener('DOMContentLoaded', function () {
     const applyTasks = (offerId, tasks) => {
         const content = getTasksContentEl(offerId);
         if (!content) return;
+        const previousScroll = content.querySelector('.offer-tasks-scroll');
+        const hadFocus = previousScroll && document.activeElement === previousScroll;
+        const scrollTop = previousScroll?.scrollTop ?? 0;
+        const scrollLeft = previousScroll?.scrollLeft ?? 0;
+
         content.innerHTML = renderTasksHtml(tasks);
-        content.querySelectorAll('.task-status-icon').forEach(bindInstantTooltip);
+
+        const scroll = content.querySelector('.offer-tasks-scroll');
+        if (scroll) {
+            scroll.scrollTop = scrollTop;
+            scroll.scrollLeft = scrollLeft;
+            if (hadFocus) scroll.focus({ preventScroll: true });
+        }
     };
 
     const ensureRetryButton = (statusBox, offerId, canRetry) => {
@@ -518,6 +569,29 @@ document.addEventListener('DOMContentLoaded', function () {
 
         ensureRetryButton(statusBox, offerId, !!data.can_retry);
 
+        if (Array.isArray(data.channels)) {
+            const container = statusBox.querySelector('.offer-channel-results');
+            container.replaceChildren(...data.channels.map((channel) => {
+                const row = document.createElement('div');
+                row.textContent = [channel.label, channel.status, channel.reason].filter(Boolean).join(' · ');
+                if (channel.retry_url) {
+                    const form = document.createElement('form');
+                    form.method = 'POST';
+                    form.action = channel.retry_url;
+                    const token = document.createElement('input');
+                    token.type = 'hidden';
+                    token.name = '_token';
+                    token.value = csrf;
+                    const button = document.createElement('button');
+                    button.className = 'underline';
+                    button.textContent = 'Повторить отправку';
+                    form.append(token, button);
+                    row.append(form);
+                }
+                return row;
+            }));
+        }
+
         if (Array.isArray(data.tasks)) {
             applyTasks(offerId, data.tasks);
         }
@@ -563,7 +637,6 @@ document.addEventListener('DOMContentLoaded', function () {
             });
             const data = await response.json();
             content.innerHTML = renderTasksHtml(data.tasks || []);
-            content.querySelectorAll('.task-status-icon').forEach(bindInstantTooltip);
         } catch (e) {
             content.innerHTML = '<span class="text-red-600">Не удалось загрузить задачи</span>';
         }

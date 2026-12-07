@@ -9,6 +9,7 @@ use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
@@ -45,6 +46,10 @@ class CreateVkCommentJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(VkPostingGate::class)->check($task)) {
             return;
         }
 

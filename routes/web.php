@@ -1,14 +1,17 @@
 <?php
 
 use App\Http\Controllers\AgentController;
+use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChangelogController;
 use App\Http\Controllers\MiscController;
 use App\Http\Controllers\OfferAdminController;
 use App\Http\Controllers\OfferController;
+use App\Http\Controllers\PostingChannelController;
 use App\Http\Controllers\StatController;
 use App\Http\Middleware\AdminAuthMiddleware;
 use App\Http\Middleware\ApiKeyMiddleware;
+use App\Http\Middleware\HandleOkCallbackOnHome;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/offer', [OfferController::class, 'offer'])->middleware(ApiKeyMiddleware::class);
@@ -17,13 +20,26 @@ Route::get('/api/get-stats', [StatController::class, 'getStats'])->middleware(Ap
 Route::get('/login', [AuthController::class, 'loginForm'])->name('login.form');
 Route::post('/login', [AuthController::class, 'login']);
 Route::post('/logout', [AuthController::class, 'logout']);
+Route::get('/_phpmyadmin_session', [AuthController::class, 'phpMyAdminSession']);
 
 Route::middleware(AdminAuthMiddleware::class)->group(function () {
-    Route::get('/', [OfferController::class, 'index']);
+    $home = Route::get('/', [OfferController::class, 'index']);
+    $okRedirectUri = (string) config('services.ok.redirect_uri');
+    if ($okRedirectUri !== '' && in_array(parse_url($okRedirectUri, PHP_URL_PATH), [null, '/'], true)) {
+        $home->middleware(HandleOkCallbackOnHome::class)->block(15, 15);
+    }
     Route::get('/agents', [AgentController::class, 'list']);
     Route::get('/agents/create', [AgentController::class, 'create']);
     Route::post('/agents', [AgentController::class, 'store']);
-    Route::get('/agents/edit/{id}', [AgentController::class, 'edit']);
+    Route::get('/agents/edit/{id}', [AgentController::class, 'edit'])->name('agents.edit');
+    Route::post('/agents/{agent}/ok/connect', [AgentOkController::class, 'start'])
+        ->whereNumber('agent')->name('agents.ok.connect')->block(15, 15);
+    Route::get('/agents/ok/callback', [AgentOkController::class, 'callback'])
+        ->name('agents.ok.callback')->block(15, 15);
+    Route::post('/agents/{agent}/posting/{channel}', [PostingChannelController::class, 'update'])
+        ->whereNumber('agent')->name('agents.posting.update');
+    Route::post('/offers/{offer}/channels/{channel}/retry', [PostingChannelController::class, 'retry'])
+        ->whereNumber('offer')->name('offers.channels.retry');
     Route::get('/agents/{id}/friends', [AgentController::class, 'friends'])->whereNumber('id');
     Route::post('/agents/save/{id}', [AgentController::class, 'save']);
     Route::post('/agents/settings/{id}', [AgentController::class, 'updateSettings']);

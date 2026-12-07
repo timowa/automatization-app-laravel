@@ -7,7 +7,6 @@ namespace App\Actions;
 use App\DTO\OfferData;
 use App\Events\OfferCreatedEvent;
 use App\Exceptions\OfferParserException;
-use App\Helpers\OfferChangesDetector;
 use App\Helpers\OfferParser;
 use App\Models\Offer;
 use App\Models\OfferImage;
@@ -20,9 +19,7 @@ class ReceiveOfferWebhookAction
 
     public function __construct(
         public OfferParser $offerParser,
-        public OfferChangesDetector $offerChangesDetector
-    ) {
-    }
+    ) {}
 
     public function execute(array $data): void
     {
@@ -91,10 +88,18 @@ class ReceiveOfferWebhookAction
                 ->latest('id')
                 ->first();
 
-            $offer = $this->persistOffer($offerData);
+            $offer = $this->persistOffer($offerData, true, $prevOffer?->id);
             Log::channel('job')->info('Offer created', ['code' => $offerData->code, 'id' => $offer->id]);
 
-            event(new OfferCreatedEvent($prevOffer?->id, $offer->id));
+            try {
+                event(new OfferCreatedEvent($prevOffer?->id, $offer->id));
+            } catch (\Throwable $e) {
+                Log::channel('job')->warning('Обработка оффера отложена', ['offer_id' => $offer->id]);
+                Log::channel('posting')->error('Не удалось поставить обработку оффера в очередь', [
+                    'offer_id' => $offer->id,
+                    'error_type' => $e::class,
+                ]);
+            }
         }
     }
 
@@ -110,10 +115,16 @@ class ReceiveOfferWebhookAction
         return $offer;
     }
 
-    private function persistOffer(OfferData $offerData): Offer
+    private function persistOffer(OfferData $offerData, bool $postingPending = false, ?int $previousId = null): Offer
     {
-        return DB::transaction(function () use ($offerData): Offer {
+        return DB::transaction(function () use ($offerData, $postingPending, $previousId): Offer {
             $offer = Offer::create($offerData->getArray());
+            if ($postingPending) {
+                $offer->forceFill([
+                    'posting_pending' => true,
+                    'posting_previous_offer_id' => $previousId,
+                ])->save();
+            }
 
             $existingMediaIds = $offerData->imageUrls !== [] && $offer->agent_id !== null
                 ? OfferImage::whereIn('original_url', $offerData->imageUrls)

@@ -108,6 +108,11 @@ class Offer extends Model
         return $this->hasMany(VkWallPost::class, 'offer_id', 'id');
     }
 
+    public function channelRuns(): HasMany
+    {
+        return $this->hasMany(OfferChannelRun::class);
+    }
+
     public function publication(): HasOne
     {
         return $this->hasOne(Publication::class, 'offer_id', 'id');

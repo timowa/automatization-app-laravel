@@ -224,14 +224,27 @@ class OffersAdminTest extends TestCase
             ->withStatus(PublicationTaskStatus::FAILED)
             ->create(['error' => 'Flood control']);
 
+        $offer->channelRuns()->create([
+            'channel' => 'ok',
+            'state' => 'failed',
+            'reason' => 'Не удалось отправить публикацию',
+        ]);
+
         $response = $this->withSession(['is_admin' => true])
             ->getJson('/offers/'.$offer->id.'/tasks');
 
         $response->assertOk();
         $this->assertIsInt($response->json('tasks.0.id'));
+        $response->assertJsonPath('tasks.0.channel', 'vk');
         $response->assertJsonPath('tasks.0.title', 'Публикация истории');
         $response->assertJsonPath('tasks.0.tooltip', 'Успешно');
         $response->assertJsonPath('tasks.1.tooltip', 'flood control');
+        $response->assertJsonPath('tasks.2.channel', 'ok')
+            ->assertJsonPath('tasks.2.status', 'failed')
+            ->assertJsonPath('tasks.2.error', 'Не удалось отправить публикацию');
+
+        $this->getJson('/offers/'.$offer->id.'/status')->assertOk()
+            ->assertJsonPath('tasks', $response->json('tasks'));
         $this->assertMatchesRegularExpression('/^\d{2}-\d{2}-\d{4}$/', $response->json('tasks.0.finished_at'));
     }
 

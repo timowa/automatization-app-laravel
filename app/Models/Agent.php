@@ -30,6 +30,11 @@ class Agent extends Model
         return $this->hasOne(VkUser::class, 'agent_id', 'id');
     }
 
+    public function okAccount(): HasOne
+    {
+        return $this->hasOne(OkAccount::class);
+    }
+
     public function setting(): HasOne
     {
         return $this->hasOne(Setting::class, 'agent_id', 'id');

@@ -12,6 +12,7 @@ use App\Helpers\VkApiErrorInspector;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
 use App\Models\VkGroup;
 use App\Models\VkProduct;
 use App\Models\VkUser;
@@ -52,6 +53,10 @@ class CreateVkProductJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if (! $this->shouldHandleTask($task)) {
+            return;
+        }
+
+        if (! app(VkPostingGate::class)->check($task)) {
             return;
         }
 

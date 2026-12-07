@@ -10,6 +10,7 @@ use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Offer;
 use App\Models\PublicationTask;
+use App\Services\Posting\VkPostingGate;
 use App\Models\VkProduct;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
@@ -44,6 +45,10 @@ class EditVkProductJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(VkPostingGate::class)->check($task)) {
             return;
         }
 

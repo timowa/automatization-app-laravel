@@ -28,6 +28,7 @@ use App\Models\OfferImage;
 use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
+use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -100,7 +101,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_new_offer_without_price_triggers_announcement_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload(['price' => 0]));
 
@@ -128,7 +129,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_active_offer_with_price_triggers_sale_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload());
 
@@ -152,7 +153,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_rent_offer_triggers_rent_scenario(): void
     {
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'deal' => 'сдача',
@@ -181,7 +182,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_rent_offer_after_announcement_triggers_rent_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -208,7 +209,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_rent_price_decrease_triggers_price_changed_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -237,7 +238,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_sale_small_price_decrease_does_not_trigger_price_changed_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -261,7 +262,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_rent_offer_without_deposit_triggers_rent_scenario(): void
     {
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'deal' => 'сдача',
@@ -282,7 +283,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_house_alias_and_ust_abakan_city_are_parsed_as_abakan(): void
     {
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'category' => 'жилье на земле',
@@ -304,7 +305,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_land_category_is_parsed(): void
     {
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'category' => 'участок',
@@ -319,7 +320,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_unknown_category_saves_offer_without_tasks(): void
     {
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'category' => 'неизвестная-категория',
@@ -335,7 +336,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_price_decrease_triggers_price_changed_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -356,7 +357,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_small_price_decrease_does_not_trigger_price_changed_scenario(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -376,8 +377,8 @@ class WebhookScenarioTest extends TestCase
 
     public function test_agent_change_triggers_agent_changed_scenario(): void
     {
-        $firstAgent = Agent::factory()->create(['phone' => '79953742476']);
-        $secondAgent = Agent::factory()->create(['phone' => '79999999999']);
+        $firstAgent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
+        $secondAgent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79999999999']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $firstAgent->id,
             'code' => '217-100',
@@ -402,7 +403,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_archive_status_triggers_sold_then_feedback(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -427,7 +428,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_duplicate_offer_is_saved_without_tasks(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -461,7 +462,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_media_id_copied_from_previous_offer_with_same_url_and_agent(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -485,7 +486,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_media_id_null_for_new_url(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -512,8 +513,8 @@ class WebhookScenarioTest extends TestCase
 
     public function test_media_id_not_copied_when_agent_changed(): void
     {
-        $firstAgent = Agent::factory()->create(['phone' => '79953742476']);
-        $secondAgent = Agent::factory()->create(['phone' => '79999999999']);
+        $firstAgent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
+        $secondAgent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79999999999']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $firstAgent->id,
             'code' => '217-100',
@@ -541,7 +542,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_no_media_id_query_when_image_urls_empty(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $prevOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '217-100',
@@ -576,7 +577,7 @@ class WebhookScenarioTest extends TestCase
     {
         $this->assertSame(City::KYZYL, City::tryFromLabel('Кызылский кожуун'));
 
-        Agent::factory()->create(['phone' => '79953742476']);
+        Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
 
         $response = $this->postJson('/offer', $this->payload([
             'code' => '317-2147312',
@@ -594,7 +595,7 @@ class WebhookScenarioTest extends TestCase
 
     public function test_rent_out_creates_one_story_and_stops_loop_without_parent_task(): void
     {
-        $agent = Agent::factory()->create(['phone' => '79953742476']);
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $previousOffer = Offer::factory()->create([
             'agent_id' => $agent->id,
             'code' => '219-254',

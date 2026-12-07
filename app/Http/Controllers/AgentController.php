@@ -19,6 +19,8 @@ use App\Http\Requests\UploadAgentWelcomeCardRequest;
 use App\Models\Agent;
 use App\Models\Setting;
 use App\Models\VkUser;
+use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Posting\ChannelRegistry;
 use App\Services\Vk\VkApiService;
 use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
@@ -133,15 +135,29 @@ class AgentController extends Controller
         viewJson(true, ['Агент создан'], '/agents/edit/'.$agent->id);
     }
 
-    public function edit(int $id, GetAgentPublicationStatsAction $publicationStats)
+    public function edit(int $id, GetAgentPublicationStatsAction $publicationStats, AgentOkAuthorization $okAuthorization, ChannelRegistry $channels)
     {
         $agent = Agent::findOrFail($id);
         $vkUser = $agent->vkUser ?? new VkUser;
         $stats = $publicationStats->execute($agent->id);
         $statsByOffer = $stats['statsByOffer'];
         $scenarioOrder = $stats['scenarioOrder'];
+        $okAccount = $agent->okAccount()->first(['id', 'profile_id']);
+        $okConnected = $okAccount !== null;
+        $okProfileId = $okAccount?->profile_id;
+        $okConfigured = $okAuthorization->isConfigured();
 
-        return view('agent-form', compact('agent', 'vkUser', 'statsByOffer', 'scenarioOrder'));
+        $postingChannels = [];
+        foreach ($channels->definitions() as $channel => $definition) {
+            $postingChannels[$channel] = [
+                'label' => $definition['label'],
+                'connected' => $channels->connected($channel, $agent),
+                'allowed' => $channels->allowed($channel, $agent),
+                'unavailable' => $channels->unavailableReason($channel, $agent),
+            ];
+        }
+
+        return view('agent-form', compact('agent', 'vkUser', 'statsByOffer', 'scenarioOrder', 'okConnected', 'okProfileId', 'okConfigured', 'postingChannels'));
     }
 
     public function updateSettings(UpdateAgentSettingsRequest $request, int $id): JsonResponse
@@ -391,15 +407,23 @@ class AgentController extends Controller
         return $text === '' ? null : $text;
     }
 
-    public function save(UpdateAgentRequest $request, int $id)
+    public function save(UpdateAgentRequest $request, int $id, ChannelRegistry $channels): JsonResponse
     {
         $agent = Agent::findOrFail($id);
-        $phone = preg_replace('/[^0-9]/', '', $request->input('phone'));
+        $data = $request->validated();
 
-        $agent->update([
-            'name' => $request->input('name'),
-            'phone' => $phone,
-        ]);
+        DB::transaction(function () use ($agent, $data, $channels): void {
+            $agent->update([
+                'name' => $data['name'],
+                'phone' => $data['phone'],
+            ]);
+            $permissions = array_filter(
+                $data['posting'] ?? [],
+                fn (string $channel): bool => $channels->connected($channel, $agent),
+                ARRAY_FILTER_USE_KEY,
+            );
+            $channels->savePermissions($agent, $permissions);
+        });
 
         $vkUser = $agent->vkUser;
         if ($vkUser && $vkUser->exists()) {
@@ -408,7 +432,11 @@ class AgentController extends Controller
 
         Log::channel('job')->info('Агент обновлен', ['agent_id' => $id, 'name' => $agent->name]);
 
-        viewJson(true, ['Агент обновлён'], '/agents/edit/'.$id);
+        return response()->json([
+            'success' => true,
+            'messages' => ['Агент обновлён'],
+            'redirect' => '/agents/edit/'.$id,
+        ]);
     }
 
     public function delete(Request $request, int $id)

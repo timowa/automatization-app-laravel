@@ -9,6 +9,9 @@ use App\Helpers\JobResolver;
 use App\Models\Offer;
 use App\Models\PublicationTask;
 use App\Services\OfferHealthStatusResolver;
+use App\Services\Posting\VkPostingGate;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class RetryOfferFailedTasksAction
@@ -16,6 +19,7 @@ final class RetryOfferFailedTasksAction
     public function __construct(
         private readonly JobResolver $jobResolver,
         private readonly OfferHealthStatusResolver $healthStatusResolver,
+        private readonly VkPostingGate $gate,
     ) {
     }
 
@@ -39,14 +43,31 @@ final class RetryOfferFailedTasksAction
             throw new RuntimeException('Нет задач с ошибкой');
         }
 
+        $retried = 0;
+        $reason = null;
         foreach ($failedTasks as $task) {
-            $task->update([
-                'status' => PublicationTaskStatus::QUEUED,
-                'error' => null,
-            ]);
+            $retried += DB::transaction(function () use ($task, &$reason): int {
+                $locked = PublicationTask::lockForUpdate()->findOrFail($task->id);
+                if ($locked->status !== PublicationTaskStatus::FAILED) {
+                    return 0;
+                }
 
-            $jobClass = $this->jobResolver->resolve($task->type);
-            $jobClass::dispatch($task->id);
+                $blocked = $this->gate->reason($locked);
+                if ($blocked !== null) {
+                    $reason = $blocked;
+
+                    return 0;
+                }
+
+                $locked->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
+                $job = $this->jobResolver->resolve($locked->type);
+                Bus::dispatch((new $job($locked->id))->beforeCommit());
+
+                return 1;
+            });
+        }
+        if ($retried === 0) {
+            throw new RuntimeException($reason ?? 'Нет задач с ошибкой');
         }
 
         $offer->refresh()->load(['publication.tasks']);
@@ -54,7 +75,7 @@ final class RetryOfferFailedTasksAction
 
         return [
             ...$health,
-            'retried' => $failedTasks->count(),
+            'retried' => $retried,
         ];
     }
 }
