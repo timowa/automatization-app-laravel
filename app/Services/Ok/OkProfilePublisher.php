@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Ok;
 
-use App\Enums\Deal;
 use App\Enums\ScenarioType;
 use App\Helpers\ScenarioVkPostTemplateResolver;
 use App\Models\Offer;
@@ -34,11 +33,105 @@ final class OkProfilePublisher
         private readonly VkPostGenerator $generator,
     ) {}
 
-    public function publish(Offer $offer, OkAccount $account, string $key): string
+    public function publish(Offer $offer, OkAccount $account, string $key, ScenarioType $scenario): string
+    {
+        $confirmed = $this->receipt($offer, $key);
+        if ($confirmed !== null) {
+            return $confirmed;
+        }
+        $text = $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($scenario));
+        $client = $this->authorization->publishingClient($account);
+        $photos = $this->uploadPhotos($client, $offer);
+        return $this->once($offer, $key, fn () => $photos === []
+            ? $client->postUserText($text)
+            : $client->postUserTopic([
+                ['type' => 'text', 'text' => $text],
+                ['type' => 'photo', 'list' => array_map(static fn ($token) => ['id' => $token], $photos)],
+            ]));
+    }
+
+    public function moment(Offer $offer, OkAccount $account, string $key, string $postId): string
+    {
+        $client = $this->authorization->publishingClient($account);
+        $profileId = $account->profile_id ?: $client->getCurrentUser()->uid();
+        $url = "https://ok.ru/profile/{$profileId}/status/{$postId}";
+        $context = app(\App\Services\Vk\Stories\VkStoriesContextFactory::class)->forOffer($offer, $postId);
+        $template = $offer->deal() === \App\Enums\Deal::RENT_OUT
+            ? new \App\Services\Vk\Stories\Templates\RentStoriesTemplate
+            : new \App\Services\Vk\Stories\Templates\SaleStoriesTemplate;
+        $source = $this->downloadPhoto($context->image);
+        $temporary = tmpfile();
+        if ($temporary === false) {
+            $source->close();
+            throw new RuntimeException('Cannot prepare a moment image.');
+        }
+        try {
+            $writer = \GuzzleHttp\Psr7\Utils::streamFor($temporary);
+            \GuzzleHttp\Psr7\Utils::copyToStream($source, $writer);
+            fflush($temporary);
+            $context->image = stream_get_meta_data($temporary)['uri'];
+            $image = app(\App\Services\Vk\Stories\VkStoriesGenerator::class)->generate($context, $template);
+        } finally {
+            $source->close();
+            if (is_resource($temporary)) {
+                fclose($temporary);
+            }
+        }
+        try {
+            $upload = $client->getMomentUploadUrl();
+            $stream = \GuzzleHttp\Psr7\Utils::streamFor(\GuzzleHttp\Psr7\Utils::tryFopen($image, 'rb'));
+            try {
+                [$token] = $client->uploadPhotos($upload, [$stream]);
+            } finally {
+                $stream->close();
+            }
+            return $this->once($offer, $key, fn () => $client->commitPhotoMoment($upload->photoIds[0], $token, $url));
+        } finally {
+            unlink($image);
+        }
+    }
+
+    public function publishGroupAction(Offer $offer, OkAccount $account, string $key, string $group, string $operation, ?string $externalId): string
+    {
+        $client = $this->authorization->publishingClient($account);
+        if ($operation === 'reshare') {
+            return $this->once($offer, $key, fn () => $client->reshareUserTopicToGroup($group, $externalId));
+        }
+        if ($operation === 'close') {
+            return $this->once($offer, $key, function () use ($client, $externalId) {
+                $client->closeProduct($externalId);
+                return $externalId;
+            });
+        }
+        $media = [
+            ['type' => 'text', 'text' => $offer->getAddressFromLocation()],
+            ['type' => 'text', 'text' => $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($offer->deal() === \App\Enums\Deal::RENT_OUT ? ScenarioType::RENT : ScenarioType::SALE))],
+        ];
+        $photos = $this->uploadPhotos($client, $offer);
+        if ($photos !== []) {
+            $media[] = ['type' => 'photo', 'list' => array_map(static fn ($token) => ['id' => $token], $photos)];
+        }
+        $media[] = ['type' => 'product', 'price' => $offer->getPrice(), 'lifetime' => 30];
+        return $this->once($offer, $key, fn () => $externalId === null
+            ? $client->addGroupProduct($group, $media)
+            : $client->editProduct($externalId, $media));
+    }
+
+    private function receipts(): \Illuminate\Cache\Repository
+    {
+        return Cache::build(['driver' => 'file', 'path' => storage_path('app/ok-publication-receipts')]);
+    }
+
+    private function receiptKey(Offer $offer, string $key): string
+    {
+        return hash('sha256', $key.'|'.$offer->code.'|'.$offer->created_at?->toISOString());
+    }
+
+    private function receipt(Offer $offer, string $key): ?string
     {
         // Keep receipts outside the run transaction to survive a worker exit before commit.
-        $receipts = Cache::build(['driver' => 'file', 'path' => storage_path('app/ok-publication-receipts')]);
-        $key = hash('sha256', $key.'|'.$offer->code.'|'.$offer->created_at?->toISOString());
+        $receipts = $this->receipts();
+        $key = $this->receiptKey($offer, $key);
         $receipt = $receipts->get($key);
         if (is_string($receipt)) {
             return $receipt;
@@ -48,26 +141,23 @@ final class OkProfilePublisher
             throw new UnconfirmedOkPublication;
         }
 
-        $scenario = match (true) {
-            $offer->deal() === Deal::RENT_OUT => ScenarioType::RENT,
-            $offer->getPrice() > 0 => ScenarioType::SALE,
-            default => ScenarioType::ANNOUNCEMENT,
-        };
-        $text = $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($scenario));
-        $client = $this->authorization->publishingClient($account);
-        $photos = $this->uploadPhotos($client, $offer);
+        return null;
+    }
 
+    private function once(Offer $offer, string $key, callable $send): string
+    {
+        $confirmed = $this->receipt($offer, $key);
+        if ($confirmed !== null) {
+            return $confirmed;
+        }
+        $receipts = $this->receipts();
+        $key = $this->receiptKey($offer, $key);
         if (! $receipts->add($key, true)) {
             throw new UnconfirmedOkPublication;
         }
 
         try {
-            $id = $photos === []
-                ? $client->postUserText($text)
-                : $client->postUserTopic([
-                    ['type' => 'text', 'text' => $text],
-                    ['type' => 'photo', 'list' => array_map(static fn (string $token): array => ['id' => $token], $photos)],
-                ]);
+            $id = $send();
         } catch (ApiException $error) {
             $receipts->forget($key);
 

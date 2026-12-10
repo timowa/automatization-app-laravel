@@ -104,6 +104,77 @@ final class RestClient
             $parameters['text_link_preview'] = true;
         }
 
+        return $this->sendTopic($parameters);
+    }
+
+    public function reshareUserTopicToGroup(string $groupId, string $topicId): string
+    {
+        $this->requireSession(self::POST_TOPIC);
+        $this->requireObjectId($groupId);
+        $this->requireObjectId($topicId);
+
+        return $this->sendTopic([
+            'gid' => $groupId,
+            'type' => 'GROUP_THEME',
+            'attachment' => json_encode(['media' => [
+                ['type' => 'topic', 'topicId' => $topicId, 'group' => 'false'],
+            ]], JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    /** @param list<array<string,mixed>> $media */
+    public function addGroupProduct(string $groupId, array $media): string
+    {
+        $this->requireObjectId($groupId);
+        return $this->writeProduct('market.add', ['gid' => $groupId, 'type' => 'GROUP_PRODUCT'], $media);
+    }
+
+    /** @param list<array<string,mixed>> $media */
+    public function editProduct(string $productId, array $media): string
+    {
+        $this->requireObjectId($productId);
+        return $this->writeProduct('market.edit', ['product_id' => $productId], $media);
+    }
+
+    public function closeProduct(string $productId): void
+    {
+        $this->requireSession('market.setStatus');
+        $this->requireObjectId($productId);
+        [$result, $status] = $this->send('market.setStatus', [
+            'product_id' => $productId, 'product_status' => 'CLOSED',
+        ], mayChangeState: true);
+        if (($result->success ?? null) !== true) {
+            throw new UnexpectedResponseException('market.setStatus', $status);
+        }
+    }
+
+    private function requireObjectId(string $id): void
+    {
+        if (preg_match('/^[1-9][0-9]*$/D', $id) !== 1) {
+            throw new InvalidArgumentException('Expected a positive decimal object ID.');
+        }
+    }
+
+    /**
+     * @param array<string,string> $parameters
+     * @param list<array<string,mixed>> $media
+     */
+    private function writeProduct(string $method, array $parameters, array $media): string
+    {
+        $this->requireSession($method);
+        $parameters['attachment'] = json_encode(['media' => $media], JSON_THROW_ON_ERROR);
+        [$result, $status] = $this->send($method, $parameters, mayChangeState: true);
+        $id = $result->product_id ?? null;
+        if (($result->success ?? null) !== true || (!is_string($id) && !is_int($id))
+            || preg_match('/^[1-9][0-9]*$/D', (string) $id) !== 1) {
+            throw new UnexpectedResponseException($method, $status);
+        }
+        return (string) $id;
+    }
+
+    /** @param array<string,mixed> $parameters */
+    private function sendTopic(array $parameters): string
+    {
         [$result, $status] = $this->send(self::POST_TOPIC, $parameters, mayChangeState: true);
         if ((!is_string($result) && !is_int($result)) || preg_match('/\A[0-9]*[1-9][0-9]*\z/', (string) $result) !== 1) {
             throw new UnexpectedResponseException(self::POST_TOPIC, $status);
@@ -137,16 +208,44 @@ final class RestClient
             $parameters['aid'] = $albumId;
         }
 
-        [$result, $status] = $this->send(self::GET_PHOTO_UPLOAD_URL, $parameters, mayChangeState: true);
+        return $this->prepareUpload(self::GET_PHOTO_UPLOAD_URL, $parameters, $count);
+    }
+
+    public function getMomentUploadUrl(): PhotoUpload
+    {
+        $this->requireSession('moments.getUploadUrl');
+        return $this->prepareUpload('moments.getUploadUrl', ['type' => 'PHOTO'], 1);
+    }
+
+    public function commitPhotoMoment(string $photoId, #[SensitiveParameter] string $token, string $postUrl): string
+    {
+        $this->requireSession('moments.commit');
+        $photo = ['photo_id' => $photoId, 'token' => $token, 'blocks' => [
+            ['link' => ['href' => $postUrl, 'text' => 'Открыть объявление', 'style' => 'DEFAULT']],
+        ]];
+        [$body, $status] = $this->send('moments.commit', [
+            'photos' => json_encode([$photo], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+        ], mayChangeState: true);
+        $item = $body->result[0] ?? null;
+        if (($item->status ?? null) !== 'SUCCESS' || !is_string($item->id ?? null) || $item->id === '') {
+            throw new UnexpectedResponseException('moments.commit', $status);
+        }
+        return $item->id;
+    }
+
+    /** @param array<string,string|int|bool> $parameters */
+    private function prepareUpload(string $method, array $parameters, int $count): PhotoUpload
+    {
+        [$result, $status] = $this->send($method, $parameters, mayChangeState: true);
         $fields = $result instanceof stdClass ? get_object_vars($result) : [];
         $url = $fields['upload_url'] ?? null;
         if (!is_string($url)) {
-            throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, 'upload_url must be a string.');
+            throw new UnexpectedResponseException($method, $status, 'upload_url must be a string.');
         }
 
         $urlError = $this->photoUploadUrlError($url);
         if ($urlError !== null) {
-            throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, $urlError);
+            throw new UnexpectedResponseException($method, $status, $urlError);
         }
 
         $ids = $fields['photo_ids'] ?? null;
@@ -158,21 +257,21 @@ final class RestClient
             $count,
         );
         if (!is_array($ids)) {
-            throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, 'photo_ids must be an array ' . $idDetails);
+            throw new UnexpectedResponseException($method, $status, 'photo_ids must be an array ' . $idDetails);
         }
 
-        if (count($ids) !== $count) {
-            throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, 'photo_ids count mismatch ' . $idDetails);
+        if ($ids === [] || count($ids) !== $count) {
+            throw new UnexpectedResponseException($method, $status, 'photo_ids count mismatch ' . $idDetails);
         }
 
         $photoIds = [];
         foreach ($ids as $id) {
             if (!is_string($id) || $id === '') {
-                throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, 'photo_ids contains an invalid ID ' . $idDetails);
+                throw new UnexpectedResponseException($method, $status, 'photo_ids contains an invalid ID ' . $idDetails);
             }
 
             if (in_array($id, $photoIds, true)) {
-                throw new UnexpectedResponseException(self::GET_PHOTO_UPLOAD_URL, $status, 'photo_ids contains a duplicate ID ' . $idDetails);
+                throw new UnexpectedResponseException($method, $status, 'photo_ids contains a duplicate ID ' . $idDetails);
             }
 
             $photoIds[] = $id;
@@ -374,7 +473,17 @@ final class RestClient
             ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
             ->withBody($this->streams->createStream($body));
 
-        return $this->sendRequest($method, $request, $mayChangeState, [...$this->credentials->sensitiveValues(), $signed['sig']]);
+        $sensitive = [...$this->credentials->sensitiveValues(), $signed['sig']];
+        if ($method === 'moments.commit' && isset($normalized['photos'])) {
+            $sensitive[] = $normalized['photos'];
+            foreach ((array) json_decode($normalized['photos']) as $photo) {
+                if (is_string($photo->token ?? null) && $photo->token !== '') {
+                    $sensitive[] = $photo->token;
+                    $sensitive[] = str_replace('/', '\/', $photo->token);
+                }
+            }
+        }
+        return $this->sendRequest($method, $request, $mayChangeState, $sensitive);
     }
 
     /**
@@ -414,8 +523,8 @@ final class RestClient
         $code = $headerCode ?? $this->positiveInt($error['error_code'] ?? null);
         if ($code !== null) {
             $field = $this->redact($error['error_field'] ?? null, $sensitive);
-            $message = $this->redact($error['error_msg'] ?? null, $sensitive);
 
+            $message = $this->redact($error['error_msg'] ?? null, $sensitive);
             throw new ApiException(
                 $method,
                 $code,

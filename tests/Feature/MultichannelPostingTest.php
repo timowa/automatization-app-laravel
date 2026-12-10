@@ -73,7 +73,7 @@ final class TestPostingChannel implements ChannelHandler
         ];
     }
 
-    public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key): string
+    public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key, string $scenario): string
     {
         if ($this->fail) {
             throw new RuntimeException('Secret error must stay private');
@@ -459,4 +459,71 @@ it('creates one durable VK plan when two processes handle the same event', funct
             }
         }
     }
+});
+
+it('reshares listings, updates a group product after a price drop and closes it on withdrawal', function (): void {
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'fake', 'expires_at' => now()->addHour()]);
+    config([
+        'posting.channels.ok.enabled' => true,
+        'posting.channels.ok.default' => true,
+        'posting.channels.ok.agent_groups' => [$agent->id => ['12345']],
+    ]);
+    $requests = [];
+    $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
+        '"101"', '"102"', '{"success":true,"product_id":"103"}',
+        '"201"', '"202"', '{"success":true,"product_id":"103"}',
+        '{"success":true}',
+    ]));
+    $stack = HandlerStack::create($mock);
+    $stack->push(\GuzzleHttp\Middleware::history($requests));
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => $stack])));
+    $code = 'ok-'.Str::random(8);
+    $sale = postingRun(sendPostingOffer($this, $agent, $code), 'ok');
+    expect($sale->results)->toBe(['post' => '101', 'reshare-12345' => '102', 'product-12345' => '103']);
+    $price = postingRun(sendPostingOffer($this, $agent, $code, 600000), 'ok');
+    expect($price->scenario)->toBe('price_changed')->and($price->state)->toBe('success');
+    $closed = postingRun(sendPostingOffer($this, $agent, $code, 600000, 'снято'), 'ok');
+    expect($closed->results)->toBe(['close-12345' => '103']);
+    $methods = [];
+    foreach ($requests as $entry) {
+        parse_str((string) $entry['request']->getBody(), $params);
+        $methods[] = $params['method'];
+    }
+    expect($methods)->toBe(['mediatopic.post', 'mediatopic.post', 'market.add', 'mediatopic.post', 'mediatopic.post', 'market.edit', 'market.setStatus']);
+});
+
+it('repeats an OK moment once after three days and stops after withdrawal', function (): void {
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $mock = new MockHandler([
+        new Response(200, [], '"101"'),
+        new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["one"]}'),
+        new Response(200, [], '{"photos":{"one":{"token":"opaque"}}}'),
+        new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_123"}]}'),
+    ]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+    $this->mock(\App\Services\Vk\Stories\VkStoriesGenerator::class)
+        ->shouldReceive('generate')->once()->andReturnUsing(function () {
+            $file = tempnam(sys_get_temp_dir(), 'moment');
+            file_put_contents($file, 'mock image');
+            return $file;
+        });
+    $code = 'ok-'.Str::random(8);
+    $run = postingRun(sendPostingOffer($this, $agent, $code), 'ok');
+    $url = 'https://kyzyl.brokerplus.ru/images/test.jpg';
+    $run->offer->images()->create(['original_url' => $url, 'sort_order' => 0]);
+    Http::fake([$url => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
+    $run->update(['results' => ['post' => '101', 'moment' => 'first']]);
+    $this->travel(2)->days();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($mock->count())->toBe(3);
+    $this->travel(2)->days();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($run->refresh()->results['repeated_moment'])->toBe('0_123');
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    sendPostingOffer($this, $agent, $code, status: 'снято');
+    $this->travel(4)->days();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
 });

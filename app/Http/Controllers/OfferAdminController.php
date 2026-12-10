@@ -235,6 +235,37 @@ class OfferAdminController extends Controller
 
             $run = $runs->get($result['channel']);
             $failed = in_array($result['state'], ['failed', 'planning_failed'], true);
+            if ($run->channel === 'ok' && $run->plan) {
+                $current = true;
+                foreach ($run->plan as $action) {
+                    $done = isset($run->results[$action['id']]);
+                    $error = $failed && $current && ! $done;
+                    $state = $done ? 'success' : ($error ? 'failed' : ($run->state === 'skipped' ? 'skipped' : 'pending'));
+                    $label = match ($state) {
+                        'success' => 'Выполнено',
+                        'failed' => 'Ошибка',
+                        'skipped' => 'Пропущено',
+                        default => 'Ожидает',
+                    };
+                    $title = match ($action['operation']) {
+                        'moment' => 'Момент со ссылкой на пост',
+                        'reshare' => 'Репост в группу '.$action['destination'],
+                        'product' => 'Карточка товара в группе '.$action['destination'],
+                        'close' => 'Закрытие товара в группе '.$action['destination'],
+                        default => 'Публикация поста',
+                    };
+                    $tasks[] = [
+                        'id' => null, 'channel' => 'ok', 'title' => $title, 'status' => $state,
+                        'status_label' => $label, 'tooltip' => $error ? $run->reason : $label,
+                        'error' => $error ? $run->reason : null,
+                        'finished_at' => $done || $error ? formatUiDate($run->updated_at) : null,
+                    ];
+                    if (! $done) {
+                        $current = false;
+                    }
+                }
+                continue;
+            }
             $tasks[] = [
                 'id' => null,
                 'channel' => $result['channel'],

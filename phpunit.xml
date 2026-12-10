@@ -19,6 +19,10 @@
     </source>
     <php>
         <env name="APP_ENV" value="testing"/>
+        <env name="OK_APPLICATION_ID" value="test-only" force="true"/>
+        <env name="OK_APPLICATION_KEY" value="test-only" force="true"/>
+        <env name="OK_APPLICATION_SECRET" value="test-only" force="true"/>
+        <env name="API_KEY" value="isolated-test-key" force="true"/>
         <env name="APP_KEY" value="base64:veYBBnN56m/HkxpuBcom9KYl9O3isL401v5FwMoUBRY="/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>

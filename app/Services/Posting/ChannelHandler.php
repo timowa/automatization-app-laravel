@@ -27,5 +27,5 @@ interface ChannelHandler
      *
      * @param  array<string, string>  $dependencies  External IDs keyed by action ID.
      */
-    public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key): string;
+    public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key, string $scenario): string;
 }

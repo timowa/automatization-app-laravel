@@ -61,6 +61,7 @@ class SendOfferChannel implements ShouldQueue
                         $action['destination'],
                         array_intersect_key($results, array_flip($action['depends_on'] ?? [])),
                         "offer-channel:{$run->id}:{$id}",
+                        $run->scenario,
                     );
                     if ($results[$id] === '') {
                         throw new RuntimeException('Missing external ID');

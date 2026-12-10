@@ -25,9 +25,13 @@ class AgentOkAuthorization
             && filled(config('services.ok.app_secret'));
     }
 
-    public function authorizationUrl(#[SensitiveParameter] string $state): string
+    public function authorizationUrl(#[SensitiveParameter] string $state, ?Agent $agent = null): string
     {
-        return $this->client()->authorizationUrl($state, ['VALUABLE_ACCESS', 'PHOTO_CONTENT']);
+        $permissions = ['VALUABLE_ACCESS', 'PHOTO_CONTENT'];
+        if ($agent && config("posting.channels.ok.agent_groups.{$agent->id}", [])) {
+            $permissions[] = 'GROUP_CONTENT';
+        }
+        return $this->client()->authorizationUrl($state, $permissions);
     }
 
     public function connect(

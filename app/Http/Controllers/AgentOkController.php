@@ -27,7 +27,7 @@ class AgentOkController extends Controller
         $state = OAuthClient::createState();
 
         try {
-            $url = $authorization->authorizationUrl($state);
+            $url = $authorization->authorizationUrl($state, $agent);
         } catch (InvalidArgumentException) {
             return $this->connectionError($agent->id, 'Проверьте настройки подключения к Одноклассникам.');
         }
