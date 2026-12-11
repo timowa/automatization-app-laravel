@@ -12,9 +12,9 @@ use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Agent;
 use App\Models\OfferImage;
 use App\Models\PublicationTask;
-use App\Services\Posting\VkPostingGate;
 use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
@@ -58,7 +58,7 @@ class UploadVkImagesJob implements ShouldQueue
             return;
         }
 
-        if (! app(VkPostingGate::class)->check($task)) {
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

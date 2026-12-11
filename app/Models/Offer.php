@@ -8,6 +8,7 @@ use App\Enums\Category;
 use App\Enums\City;
 use App\Enums\Deal;
 use App\Enums\OfferStatus;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Offer extends Model
 {
-    use \Illuminate\Database\Eloquent\Factories\HasFactory;
+    use HasFactory;
 
     protected $table = 'offers';
 
@@ -108,14 +109,14 @@ class Offer extends Model
         return $this->hasMany(VkWallPost::class, 'offer_id', 'id');
     }
 
-    public function channelRuns(): HasMany
+    public function publications(): HasMany
     {
-        return $this->hasMany(OfferChannelRun::class);
+        return $this->hasMany(Publication::class);
     }
 
     public function publication(): HasOne
     {
-        return $this->hasOne(Publication::class, 'offer_id', 'id');
+        return $this->hasOne(Publication::class, 'offer_id', 'id')->where('channel', 'vk')->whereNotNull('scenario');
     }
 
     public function getPrice(): int

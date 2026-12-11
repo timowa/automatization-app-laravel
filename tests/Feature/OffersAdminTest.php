@@ -224,7 +224,7 @@ class OffersAdminTest extends TestCase
             ->withStatus(PublicationTaskStatus::FAILED)
             ->create(['error' => 'Flood control']);
 
-        $offer->channelRuns()->create([
+        $offer->publications()->create([
             'channel' => 'ok',
             'state' => 'failed',
             'reason' => 'Не удалось отправить публикацию',

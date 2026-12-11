@@ -7,9 +7,10 @@ namespace App\Actions;
 use App\Enums\PublicationTaskStatus;
 use App\Helpers\JobResolver;
 use App\Models\Offer;
+use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Services\OfferHealthStatusResolver;
-use App\Services\Posting\VkPostingGate;
+use App\Services\Posting\PostingTaskGate;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -19,25 +20,32 @@ final class RetryOfferFailedTasksAction
     public function __construct(
         private readonly JobResolver $jobResolver,
         private readonly OfferHealthStatusResolver $healthStatusResolver,
-        private readonly VkPostingGate $gate,
-    ) {
+        private readonly PostingTaskGate $gate,
+    ) {}
+
+    public function retryPreparation(Publication $publication): void
+    {
+        DB::transaction(function () use ($publication): void {
+            $offer = Offer::lockForUpdate()->findOrFail($publication->offer_id);
+            $updated = Publication::whereKey($publication->id)->where('state', 'planning_failed')
+                ->update(['state' => 'planning', 'reason' => null]);
+            if ($updated) {
+                $offer->forceFill(['posting_pending' => true])->save();
+            }
+        });
     }
 
     /**
      * @return array{status: string, tooltip: string, can_retry: bool, retried: int}
      */
-    public function execute(Offer $offer): array
+    public function execute(Offer $offer, ?string $channel = null): array
     {
-        $offer->load(['publication.tasks']);
+        $offer->load(['publications.tasks']);
 
-        $publication = $offer->publication;
-        if ($publication === null) {
-            throw new RuntimeException('У оффера нет задач для повтора');
-        }
-
-        $failedTasks = $publication->tasks->filter(
-            fn (PublicationTask $task): bool => $task->status === PublicationTaskStatus::FAILED
-        );
+        $failedTasks = $offer->publications
+            ->filter(fn ($publication) => $channel === null || $publication->channel === $channel)
+            ->flatMap(fn ($publication) => $publication->tasks)
+            ->filter(fn (PublicationTask $task): bool => $task->status === PublicationTaskStatus::FAILED);
 
         if ($failedTasks->isEmpty()) {
             throw new RuntimeException('Нет задач с ошибкой');
@@ -70,7 +78,7 @@ final class RetryOfferFailedTasksAction
             throw new RuntimeException($reason ?? 'Нет задач с ошибкой');
         }
 
-        $offer->refresh()->load(['publication.tasks']);
+        $offer->refresh()->load(['publications.tasks']);
         $health = $this->healthStatusResolver->resolve($offer);
 
         return [

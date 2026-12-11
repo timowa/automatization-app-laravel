@@ -36,7 +36,8 @@ class AgentPublicationStatsTest extends TestCase
             'likes' => 5,
             'comments' => 6,
         ], samePost: true);
-        $this->createPostStat($offer, ScenarioType::PRICE_CHANGED, [
+        $priceChangedOffer = Offer::factory()->withAgent($agent->id)->withCode('219-100')->create();
+        $this->createPostStat($priceChangedOffer, ScenarioType::PRICE_CHANGED, [
             'views' => 7,
             'reposts' => 1,
             'likes' => 1,

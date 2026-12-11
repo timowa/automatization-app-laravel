@@ -18,9 +18,23 @@ enum PublicationTaskType: string
     case VK_EDIT_PRODUCT = 'vk_edit_product';
     case VK_ARCHIVE_PRODUCT = 'vk_archive_product';
 
+    case OK_POST = 'ok_post';
+    case OK_MOMENT = 'ok_moment';
+    case OK_REPOST = 'ok_repost';
+    case OK_PRODUCT = 'ok_product';
+    case OK_CLOSE_PRODUCT = 'ok_close_product';
+    case CHANNEL_ACTION = 'channel_action';
+
     public function label(): string
     {
         return match ($this) {
+            self::OK_POST => 'Публикация поста',
+            self::OK_MOMENT => 'Момент со ссылкой на пост',
+            self::OK_REPOST => 'Репост',
+            self::OK_PRODUCT => 'Создание или обновление товара',
+            self::OK_CLOSE_PRODUCT => 'Закрытие товара',
+            self::CHANNEL_ACTION => 'Публикация',
+
             self::VK_UPLOAD_IMAGES => 'Загрузка фото',
             self::VK_POST => 'Публикация поста',
             self::VK_LIKE => 'Лайк поста',

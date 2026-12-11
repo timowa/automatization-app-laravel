@@ -3,30 +3,30 @@
 namespace App\Console\Commands;
 
 use App\Enums\PublicationTaskStatus;
-use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
 use App\Models\PublicationTask;
-use App\Services\Posting\VkPostingGate;
-use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
+use App\Services\Posting\PostingTaskGate;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 
 #[Signature('publication:task-repeat {taskId}')]
 #[Description('Command description')]
 class PublicationTaskRepeat extends Command
 {
     protected $signature = 'publication:task-repeat';
+
     protected $description = 'Повторение выполнения задания публикации';
+
     /**
      * Execute the console command.
      */
     public function handle(
         JobResolver $jobResolver,
-        VkPostingGate $gate,
-    )
-    {
+        PostingTaskGate $gate,
+    ) {
         return DB::transaction(function () use ($jobResolver, $gate): int {
             $task = PublicationTask::lockForUpdate()->findOrFail($this->argument('taskId'));
             if ($task->status === PublicationTaskStatus::SUCCESS) {

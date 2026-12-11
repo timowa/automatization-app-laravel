@@ -234,6 +234,6 @@ class MiscStandardTextsTest extends TestCase
         (new WishHappyBirthdayJob($agent->id, 910))->handle($fake);
 
         $message = collect($fake->calls)->firstWhere('method', 'sendDirectMessage')['message'] ?? '';
-        $this->assertSame('Привет, Иван Иванов! От Ольга Смирнова, БрокерПлюс', $message);
+        $this->assertSame('Привет, Иван Иванов! От Ольга Смирнова, Брокер Плюс', $message);
     }
 }

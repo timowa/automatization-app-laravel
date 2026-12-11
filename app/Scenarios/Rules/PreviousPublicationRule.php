@@ -14,7 +14,7 @@ class PreviousPublicationRule extends ScenarioRule
             return false;
         }
 
-        return Publication::whereHas('offer', function ($query) use ($offerChanged): void {
+        return Publication::where('channel', 'vk')->whereNotNull('scenario')->whereHas('offer', function ($query) use ($offerChanged): void {
             $query->where('code', $offerChanged->current->code);
         })->exists();
     }

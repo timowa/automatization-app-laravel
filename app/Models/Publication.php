@@ -3,27 +3,30 @@
 namespace App\Models;
 
 use App\Enums\ScenarioType;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Publication extends Model
 {
-    use \Illuminate\Database\Eloquent\Factories\HasFactory;
+    use HasFactory;
 
     protected $table = 'publications';
+
     protected $fillable = [
         'offer_id',
-        'scenario'
+        'scenario', 'channel', 'state', 'reason', 'metadata',
     ];
 
     protected $casts = [
-        'scenario' => ScenarioType::class
+        'metadata' => 'array',
+        'scenario' => ScenarioType::class,
     ];
 
     public function tasks(): HasMany
     {
-        return $this->hasMany(PublicationTask::class);
+        return $this->hasMany(PublicationTask::class)->chaperone('publication');
     }
 
     public function offer(): BelongsTo

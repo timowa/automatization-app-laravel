@@ -4,15 +4,13 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Actions\RetryOfferFailedTasksAction;
 use App\Models\Agent;
 use App\Models\Offer;
-use App\Models\OfferChannelRun;
 use App\Services\Posting\ChannelRegistry;
-use App\Services\Posting\PostingDispatch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class PostingChannelController extends Controller
 {
@@ -29,34 +27,26 @@ class PostingChannelController extends Controller
             : back()->with('posting_status', $message);
     }
 
-    public function retry(Offer $offer, string $channel, ChannelRegistry $channels, PostingDispatch $dispatch): RedirectResponse
+    public function retry(Offer $offer, string $channel, ChannelRegistry $channels, RetryOfferFailedTasksAction $retry): RedirectResponse
     {
-        $run = $offer->channelRuns()->where('channel', $channel)->firstOrFail();
+        $publication = $offer->publications()->where('channel', $channel)->firstOrFail();
         $reason = $channels->unavailableReason($channel, $offer->agent);
         if ($reason !== null) {
             return back()->with('posting_status', $reason);
         }
 
-        if ($run->state === 'planning_failed') {
-            DB::transaction(function () use ($offer, $run): void {
-                $locked = Offer::lockForUpdate()->findOrFail($offer->id);
-                $updated = OfferChannelRun::whereKey($run->id)->where('state', 'planning_failed')
-                    ->update(['state' => 'planning', 'reason' => null]);
-                if ($updated) {
-                    $locked->forceFill(['posting_pending' => true])->save();
-                }
-            });
+        if ($publication->state === 'planning_failed') {
+            $retry->retryPreparation($publication);
 
             return back()->with('posting_status', 'Повтор подготовки публикации запланирован');
         }
 
-        abort_if($channel === 'vk', 404);
-        $updated = OfferChannelRun::whereKey($run->id)->where('state', 'failed')
-            ->update(['state' => 'pending', 'reason' => null, 'enqueued_at' => null]);
-        if ($updated) {
-            $dispatch->dispatch($run->refresh());
-        }
+        try {
+            $retry->execute($offer, $channel);
 
-        return back()->with('posting_status', $updated ? 'Повтор публикации запущен' : 'Нет ошибки отправки для повтора');
+            return back()->with('posting_status', 'Повтор публикации запущен');
+        } catch (\RuntimeException $error) {
+            return back()->with('posting_status', $error->getMessage());
+        }
     }
 }

@@ -7,7 +7,6 @@ use App\Enums\PublicationTaskType;
 use App\Helpers\PublicationTaskDependenceInspector;
 use App\Models\Offer;
 use App\Models\Publication;
-use App\Models\PublicationTask;
 use App\Scenarios\Scenario;
 use App\Scenarios\TaskDispatcher;
 use Illuminate\Support\Facades\DB;
@@ -28,36 +27,58 @@ class CreatePublicationAction
     public function create(Offer $offer, Scenario $scenario, bool $internalOnly = false): Publication
     {
         return DB::transaction(function () use ($offer, $scenario, $internalOnly) {
-            $publication = Publication::create([
+            $publication = Publication::updateOrCreate(['offer_id' => $offer->id, 'channel' => 'vk'], [
                 'offer_id' => $offer->id,
                 'scenario' => $scenario->type(),
+                'state' => 'tasks',
             ]);
 
-            $tasks = [];
-            foreach ($scenario->tasks() as $type) {
-                if ($internalOnly && $type !== PublicationTaskType::VK_END_LOOP_STORY) {
-                    continue;
-                }
-
-                $dependsOn = $this->dependenceInspector->inspect($type);
-                $parentTask = $dependsOn !== null ? ($tasks[$dependsOn->value] ?? null) : null;
-
-                $attributes = [
-                    'publication_id' => $publication->id,
-                    'type' => $type,
-                    'status' => $parentTask !== null
-                        ? PublicationTaskStatus::WAITING
-                        : PublicationTaskStatus::PENDING,
-                ];
-
-                if ($parentTask !== null) {
-                    $attributes['dependent_task_id'] = $parentTask->id;
-                }
-
-                $tasks[$type->value] = PublicationTask::create($attributes);
+            if ($publication->tasks()->exists()) {
+                return $publication;
             }
+            $types = array_values(array_filter($scenario->tasks(),
+                fn ($type) => ! $internalOnly || $type === PublicationTaskType::VK_END_LOOP_STORY));
+            $actions = [];
+            foreach ($types as $type) {
+                $parent = $this->dependenceInspector->inspect($type);
+                $actions[] = [
+                    'id' => $type->value, 'type' => $type,
+                    'depends_on' => $parent !== null && in_array($parent, $types, true) ? [$parent->value] : [],
+                ];
+            }
+            $this->createPlan($publication, $actions);
 
             return $publication;
         });
+    }
+
+    public function createPlan(Publication $publication, array $actions): void
+    {
+        $tasks = [];
+        foreach ($actions as $action) {
+            $type = $action['type'] ?? ($publication->channel === 'ok' ? match ($action['operation']) {
+                'post' => PublicationTaskType::OK_POST,
+                'moment' => PublicationTaskType::OK_MOMENT,
+                'reshare' => PublicationTaskType::OK_REPOST,
+                'product' => PublicationTaskType::OK_PRODUCT,
+                'close' => PublicationTaskType::OK_CLOSE_PRODUCT,
+            } : PublicationTaskType::CHANNEL_ACTION);
+            $tasks[$action['id']] = $publication->tasks()->create([
+                'type' => $type, 'status' => PublicationTaskStatus::WAITING,
+                'action_key' => $action['id'], 'operation' => $action['operation'] ?? null,
+                'destination' => $action['destination'] ?? null,
+            ]);
+        }
+        foreach ($actions as $action) {
+            $dependencies = $action['depends_on'] ?? [];
+            if (count($dependencies) > 1) {
+                throw new \InvalidArgumentException('Only a single task dependency is supported.');
+            }
+            $parent = $dependencies ? ($tasks[$dependencies[0]] ?? throw new \InvalidArgumentException('Missing dependency.')) : null;
+            $tasks[$action['id']]->update([
+                'dependent_task_id' => $parent?->id,
+                'status' => $parent ? PublicationTaskStatus::WAITING : PublicationTaskStatus::PENDING,
+            ]);
+        }
     }
 }

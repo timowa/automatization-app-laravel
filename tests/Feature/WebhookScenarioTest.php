@@ -111,7 +111,7 @@ class WebhookScenarioTest extends TestCase
         $offer = Offer::first();
         $this->assertNotNull($offer);
 
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::ANNOUNCEMENT->value, $publication->scenario->value);
 
@@ -135,7 +135,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::SALE->value, $publication->scenario->value);
@@ -164,7 +164,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::RENT->value, $publication->scenario->value);
@@ -201,7 +201,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::RENT->value, $publication->scenario->value);
@@ -230,7 +230,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::PRICE_CHANGED->value, $publication->scenario->value);
@@ -255,7 +255,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNull($publication);
     }
@@ -273,7 +273,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($offer);
         $this->assertNotNull($publication);
@@ -349,7 +349,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::PRICE_CHANGED->value, $publication->scenario->value);
@@ -370,7 +370,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNull($publication);
     }
@@ -394,7 +394,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::latest('id')->first();
-        $publication = Publication::where('offer_id', $offer->id)->first();
+        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::AGENT_CHANGED->value, $publication->scenario->value);
@@ -414,14 +414,14 @@ class WebhookScenarioTest extends TestCase
 
         $this->postJson('/offer', $this->payload(['status' => 'архив', 'price' => 1_000_000]));
         $firstArchive = Offer::latest('id')->first();
-        $firstPublication = Publication::where('offer_id', $firstArchive->id)->first();
+        $firstPublication = Publication::whereNotNull('scenario')->where('offer_id', $firstArchive->id)->first();
         $this->assertNotNull($firstPublication);
         $this->assertSame(ScenarioType::SOLD->value, $firstPublication->scenario->value);
 
         // Другая цена, чтобы пройти анти-дубликат вебхука и создать вторую archive-запись.
         $this->postJson('/offer', $this->payload(['status' => 'архив', 'price' => 999_000]));
         $secondArchive = Offer::latest('id')->first();
-        $secondPublication = Publication::where('offer_id', $secondArchive->id)->first();
+        $secondPublication = Publication::whereNotNull('scenario')->where('offer_id', $secondArchive->id)->first();
         $this->assertNotNull($secondPublication);
         $this->assertSame(ScenarioType::FEEDBACK->value, $secondPublication->scenario->value);
     }

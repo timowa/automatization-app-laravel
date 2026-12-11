@@ -10,7 +10,7 @@ use App\Enums\PublicationTaskType;
 use App\Events\OfferCreatedEvent;
 use App\Helpers\OfferChangesDetector;
 use App\Models\Offer;
-use App\Models\OfferChannelRun;
+use App\Models\Publication;
 use App\Scenarios\ScenarioResolver;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -22,14 +22,14 @@ final class PlanOfferChannels
         private ChannelRegistry $channels,
         private OfferChangesDetector $changes,
         private ScenarioResolver $vkScenarios,
-        private CreatePublicationAction $vkPublications,
+        private CreatePublicationAction $publications,
     ) {}
 
     public function execute(OfferCreatedEvent $event): void
     {
         DB::transaction(function () use ($event): void {
             $offer = Offer::lockForUpdate()->findOrFail($event->newOfferId);
-            if ($offer->skip_reason || (! $offer->posting_pending && $offer->channelRuns()->exists())) {
+            if ($offer->skip_reason || (! $offer->posting_pending && $offer->publications()->exists())) {
                 return;
             }
 
@@ -44,20 +44,20 @@ final class PlanOfferChannels
                     continue;
                 }
 
-                $run = OfferChannelRun::firstOrCreate(
+                $publication = Publication::firstOrCreate(
                     ['offer_id' => $offer->id, 'channel' => $channel],
                     ['state' => 'planning'],
                 );
-                if ($run->state !== 'planning') {
+                if ($publication->state !== 'planning') {
                     continue;
                 }
 
                 try {
-                    DB::transaction(fn () => $this->plan($run, $change));
+                    DB::transaction(fn () => $this->plan($publication, $change));
                 } catch (Throwable $e) {
-                    $run->refresh()->update(['state' => 'planning_failed', 'reason' => 'Не удалось подготовить публикацию']);
-                    Log::channel('job')->warning('Ошибка подготовки публикации', ['run_id' => $run->id]);
-                    Log::channel(config("posting.channels.{$run->channel}.log_channel", 'posting'))->error('Ошибка подготовки публикации', ['run_id' => $run->id, 'error_type' => $e::class]);
+                    $publication->refresh()->update(['state' => 'planning_failed', 'reason' => 'Не удалось подготовить публикацию']);
+                    Log::channel('job')->warning('Ошибка подготовки публикации', ['publication_id' => $publication->id]);
+                    Log::channel(config("posting.channels.{$publication->channel}.log_channel", 'posting'))->error('Ошибка подготовки публикации', ['publication_id' => $publication->id, 'error_type' => $e::class]);
                 }
             }
 
@@ -65,25 +65,17 @@ final class PlanOfferChannels
         }, 3);
     }
 
-    private function plan(OfferChannelRun $run, OfferChanged $change): void
+    private function plan(Publication $publication, OfferChanged $change): void
     {
         $offer = $change->current;
-        $reason = $this->channels->unavailableReason($run->channel, $offer->agent);
-        if ($run->channel === 'vk') {
-            $publication = $offer->publication()->first();
-            if ($publication !== null) {
-                $run->update(['publication_id' => $publication->id, 'scenario' => $publication->scenario->value, 'state' => 'vk_tasks']);
-
-                return;
-            }
-
+        $reason = $this->channels->unavailableReason($publication->channel, $offer->agent);
+        if ($publication->channel === 'vk') {
             $scenario = $this->vkScenarios->resolve($change);
             if ($scenario !== null && ($reason === null || in_array(PublicationTaskType::VK_END_LOOP_STORY, $scenario->tasks(), true))) {
-                $publication = $this->vkPublications->create($offer, $scenario, internalOnly: $reason !== null);
-                $run->update([
-                    'publication_id' => $publication->id,
+                $this->publications->create($offer, $scenario, internalOnly: $reason !== null);
+                $publication->update([
                     'scenario' => $scenario->type()->value,
-                    'state' => 'vk_tasks',
+                    'state' => 'tasks',
                     'reason' => $reason,
                 ]);
                 Log::channel('job')->info('Публикация и задачи созданы', ['offer_id' => $offer->id, 'scenario' => $scenario->type()->value]);
@@ -91,9 +83,10 @@ final class PlanOfferChannels
                 return;
             }
         } elseif ($reason === null) {
-            $handler = $this->channels->handler($run->channel);
-            $history = OfferChannelRun::query()
-                ->where('channel', $run->channel)->where('state', 'success')
+            $handler = $this->channels->handler($publication->channel);
+            $history = Publication::query()
+                ->where('channel', $publication->channel)->where('state', 'tasks')
+                ->whereHas('tasks')->whereDoesntHave('tasks', fn ($tasks) => $tasks->where('status', '!=', 'success'))
                 ->whereRelation('offer', 'code', $offer->code)->where('offer_id', '<', $offer->id);
             $plan = $handler->plan($change, $history);
             if ($plan !== null) {
@@ -105,7 +98,8 @@ final class PlanOfferChannels
                     }
                 }
                 if ($actions !== []) {
-                    $run->update(['scenario' => $plan['scenario'], 'plan' => array_values($actions), 'state' => 'pending']);
+                    $this->publications->createPlan($publication, array_values($actions));
+                    $publication->update(['scenario' => $plan['scenario'], 'state' => 'tasks']);
 
                     return;
                 }
@@ -114,6 +108,6 @@ final class PlanOfferChannels
             }
         }
 
-        $run->update(['state' => 'skipped', 'reason' => $reason ?? 'Сценарий не выбран']);
+        $publication->update(['state' => 'skipped', 'reason' => $reason ?? 'Сценарий не выбран']);
     }
 }

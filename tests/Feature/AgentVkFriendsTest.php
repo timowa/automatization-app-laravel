@@ -224,7 +224,7 @@ class AgentVkFriendsTest extends TestCase
             ->get('/agents/edit/'.$agent->id)
             ->assertOk()
             ->assertSee('/agents/'.$agent->id.'/friends', false)
-            ->assertSee('Друзья', false);
+            ->assertSee('Посмотреть друзей', false);
     }
 
     public function test_sync_saves_extended_fields_and_sync_date_without_wiping_birthday_wish(): void

@@ -10,6 +10,7 @@ use App\Enums\OfferStatus;
 use App\Enums\ScenarioType;
 use App\Models\Agent;
 use App\Models\Offer;
+use App\Models\PublicationTask;
 use App\Scenarios\Rules\AgentChangedRule;
 use App\Scenarios\Rules\FirstArchiveRecordRule;
 use App\Scenarios\Rules\PriceDecreasedRule;
@@ -85,6 +86,7 @@ final class OkPostingChannel implements ChannelHandler
                 $actions[] = ['id' => "close-$group", 'operation' => 'close', 'destination' => $group];
             }
         }
+
         return $actions ? ['scenario' => $scenario->value, 'actions' => $actions] : null;
     }
 
@@ -96,18 +98,13 @@ final class OkPostingChannel implements ChannelHandler
 
     private function productId(Offer $offer, string $group): ?string
     {
-        $runs = \App\Models\OfferChannelRun::where('channel', 'ok')
-            ->whereRelation('offer', 'code', $offer->code)->whereRelation('offer', 'agent_id', $offer->agent_id)
-            ->where('offer_id', '<', $offer->id)->whereNotNull('results')->orderByDesc('offer_id')->cursor();
-        foreach ($runs as $run) {
-            if (isset($run->results["close-$group"])) {
-                return null;
-            }
-            if (isset($run->results["product-$group"])) {
-                return $run->results["product-$group"];
-            }
-        }
-        return null;
+        $task = PublicationTask::query()
+            ->whereHas('publication', fn ($query) => $query->where('channel', 'ok')->where('offer_id', '<', $offer->id)
+                ->whereHas('offer', fn ($offers) => $offers->where('code', $offer->code)->where('agent_id', $offer->agent_id)))
+            ->where('destination', $group)->whereIn('operation', ['product', 'close'])
+            ->where('status', 'success')->orderByDesc('id')->first();
+
+        return $task?->operation === 'product' ? $task->external_id : null;
     }
 
     public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key, string $scenario): string
@@ -125,11 +122,13 @@ final class OkPostingChannel implements ChannelHandler
                 throw new InvalidArgumentException('Unsupported OK group action or destination.');
             }
             $id = $operation === 'reshare' ? $dependencies[self::POST] : $this->productId($offer, $destination);
+
             return $this->publisher->publishGroupAction($offer, $account, $key, $destination, $operation, $id);
         }
         if ($destination !== self::PROFILE) {
             throw new InvalidArgumentException('Unsupported OK profile destination.');
         }
+
         return $this->publisher->publish($offer, $account, $key, ScenarioType::from($scenario));
     }
 }

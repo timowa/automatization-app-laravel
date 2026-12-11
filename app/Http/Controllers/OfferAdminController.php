@@ -67,8 +67,8 @@ class OfferAdminController extends Controller
         $query = Offer::query()
             ->select('offers.*')
             ->leftJoin('agents', 'agents.id', '=', 'offers.agent_id')
-            ->leftJoin('publications', 'publications.offer_id', '=', 'offers.id')
-            ->with(['agent', 'publication.tasks', 'channelRuns']);
+            ->leftJoin('publications', fn ($join) => $join->on('publications.offer_id', '=', 'offers.id')->where('publications.channel', 'vk'))
+            ->with(['agent', 'publication.tasks', 'publications.tasks']);
 
         if ($request->filled('agent_id')) {
             $query->where('offers.agent_id', (int) $request->input('agent_id'));
@@ -147,7 +147,7 @@ class OfferAdminController extends Controller
         PublicationTaskErrorPresenter $errorPresenter,
         ChannelResultPresenter $channels,
     ): JsonResponse {
-        $offer->load(['publication.tasks', 'channelRuns']);
+        $offer->load(['publication.tasks', 'publications.tasks']);
 
         return response()->json(['tasks' => $this->serializeTasks($offer, $errorPresenter, $channels->present($offer))]);
     }
@@ -158,7 +158,7 @@ class OfferAdminController extends Controller
         ChannelResultPresenter $channels,
         PublicationTaskErrorPresenter $errorPresenter,
     ): JsonResponse {
-        $offer->load(['publication.tasks', 'channelRuns']);
+        $offer->load(['publication.tasks', 'publications.tasks']);
         $health = $healthResolver->resolve($offer);
 
         $channelResults = $channels->present($offer);
@@ -184,7 +184,7 @@ class OfferAdminController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        $offer->refresh()->load(['publication.tasks', 'channelRuns']);
+        $offer->refresh()->load(['publication.tasks', 'publications.tasks']);
         $channelResults = $channels->present($offer);
 
         return response()->json([
@@ -203,7 +203,7 @@ class OfferAdminController extends Controller
      */
     private function serializeTasks(Offer $offer, PublicationTaskErrorPresenter $errorPresenter, array $channelResults): array
     {
-        $tasks = ($offer->publication?->tasks ?? collect())
+        $tasks = $offer->publications->flatMap(fn ($publication) => $publication->tasks)
             ->sortBy('id')
             ->values()
             ->map(function ($task) use ($errorPresenter): array {
@@ -216,8 +216,8 @@ class OfferAdminController extends Controller
 
                 return [
                     'id' => $task->id,
-                    'channel' => 'vk',
-                    'title' => $task->type->label(),
+                    'channel' => $task->publication->channel,
+                    'title' => $task->type->label().($task->destination && $task->destination !== 'profile' ? ' — '.$task->destination : ''),
                     'status' => $task->status->value,
                     'status_label' => $statusLabel,
                     'tooltip' => $tooltip,
@@ -227,54 +227,21 @@ class OfferAdminController extends Controller
             })
             ->all();
 
-        $runs = $offer->channelRuns->keyBy('channel');
-        foreach ($channelResults as $result) {
-            if ($result['channel'] === 'vk') {
+        foreach ($offer->publications as $publication) {
+            if ($publication->tasks->isNotEmpty()) {
                 continue;
             }
-
-            $run = $runs->get($result['channel']);
+            $result = collect($channelResults)->firstWhere('channel', $publication->channel);
+            if ($result === null) {
+                continue;
+            }
             $failed = in_array($result['state'], ['failed', 'planning_failed'], true);
-            if ($run->channel === 'ok' && $run->plan) {
-                $current = true;
-                foreach ($run->plan as $action) {
-                    $done = isset($run->results[$action['id']]);
-                    $error = $failed && $current && ! $done;
-                    $state = $done ? 'success' : ($error ? 'failed' : ($run->state === 'skipped' ? 'skipped' : 'pending'));
-                    $label = match ($state) {
-                        'success' => 'Выполнено',
-                        'failed' => 'Ошибка',
-                        'skipped' => 'Пропущено',
-                        default => 'Ожидает',
-                    };
-                    $title = match ($action['operation']) {
-                        'moment' => 'Момент со ссылкой на пост',
-                        'reshare' => 'Репост в группу '.$action['destination'],
-                        'product' => 'Карточка товара в группе '.$action['destination'],
-                        'close' => 'Закрытие товара в группе '.$action['destination'],
-                        default => 'Публикация поста',
-                    };
-                    $tasks[] = [
-                        'id' => null, 'channel' => 'ok', 'title' => $title, 'status' => $state,
-                        'status_label' => $label, 'tooltip' => $error ? $run->reason : $label,
-                        'error' => $error ? $run->reason : null,
-                        'finished_at' => $done || $error ? formatUiDate($run->updated_at) : null,
-                    ];
-                    if (! $done) {
-                        $current = false;
-                    }
-                }
-                continue;
-            }
             $tasks[] = [
-                'id' => null,
-                'channel' => $result['channel'],
-                'title' => $result['state'] === 'planning_failed' ? 'Подготовка публикации' : 'Публикация поста',
-                'status' => $failed ? 'failed' : $result['state'],
-                'status_label' => $result['status'],
-                'tooltip' => $result['reason'] ?? $result['status'],
+                'id' => null, 'channel' => $publication->channel,
+                'title' => 'Подготовка публикации', 'status' => $result['state'],
+                'status_label' => $result['status'], 'tooltip' => $result['reason'] ?? $result['status'],
                 'error' => $failed ? $result['reason'] : null,
-                'finished_at' => formatUiDate($run->updated_at ?? $run->created_at),
+                'finished_at' => formatUiDate($publication->updated_at),
             ];
         }
 

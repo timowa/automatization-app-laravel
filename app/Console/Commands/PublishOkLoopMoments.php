@@ -7,10 +7,11 @@ namespace App\Console\Commands;
 use App\Enums\OfferStatus;
 use App\Enums\ScenarioType;
 use App\Models\Offer;
-use App\Models\OfferChannelRun;
+use App\Models\PublicationTask;
 use App\Services\Ok\OkProfilePublisher;
 use App\Services\Posting\ChannelRegistry;
 use Illuminate\Console\Command;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -18,21 +19,23 @@ use Throwable;
 final class PublishOkLoopMoments extends Command
 {
     protected $signature = 'ok:publish-loop-moments';
+
     protected $description = 'Повторяет активные Моменты ОК через три дня';
 
     public function handle(ChannelRegistry $channels, OkProfilePublisher $publisher): int
     {
         $failed = false;
-        $runs = OfferChannelRun::where('channel', 'ok')->whereIn('scenario', [
-            ScenarioType::SALE->value, ScenarioType::RENT->value,
-            ScenarioType::PRICE_CHANGED->value, ScenarioType::AGENT_CHANGED->value,
-        ])->whereNotNull('results->moment')->where('created_at', '<=', now()->subDays(3));
+        $tasks = PublicationTask::where('type', 'ok_moment')->where('status', 'success')
+            ->whereHas('publication', fn ($query) => $query->where('channel', 'ok')->whereIn('scenario', [
+                ScenarioType::SALE->value, ScenarioType::RENT->value,
+                ScenarioType::PRICE_CHANGED->value, ScenarioType::AGENT_CHANGED->value,
+            ]))->where('created_at', '<=', now()->subDays(3));
 
-        foreach ($runs->lazyById() as $candidate) {
+        foreach ($tasks->lazyById() as $candidate) {
             try {
                 DB::transaction(function () use ($candidate, $channels, $publisher) {
-                    $run = OfferChannelRun::lockForUpdate()->find($candidate->id);
-                    $offer = $run?->offer;
+                    $task = PublicationTask::lockForUpdate()->find($candidate->id);
+                    $offer = $task?->publication?->offer;
                     if (! $offer || $channels->unavailableReason('ok', $offer->agent) !== null) {
                         return;
                     }
@@ -40,27 +43,29 @@ final class PublishOkLoopMoments extends Command
                     if ((clone $later)->where(function ($query) use ($offer) {
                         $query->where('status', '!=', OfferStatus::ACTIVE->value)
                             ->orWhere('agent_id', '!=', $offer->agent_id)
-                            ->orWhereHas('channelRuns', fn ($runs) => $runs->where('channel', 'ok')->whereNotNull('results->post'));
+                            ->orWhereHas('publications', fn ($tasks) => $tasks->where('channel', 'ok')->whereHas('tasks', fn ($tasks) => $tasks->where('operation', 'post')->where('status', 'success')));
                     })->exists()) {
                         return;
                     }
-                    $results = $run->results;
+                    $results = $task->result ?? [];
                     $last = isset($results['moment_repeated_at'])
-                        ? \Illuminate\Support\Carbon::parse($results['moment_repeated_at'])
-                        : $run->created_at;
+                        ? Carbon::parse($results['moment_repeated_at'])
+                        : $task->created_at;
                     if ($last->copy()->addDays(3)->isFuture()) {
                         return;
                     }
-                    $key = "ok-loop:{$run->id}:{$last->timestamp}";
-                    $results['repeated_moment'] = $publisher->moment($offer, $offer->agent->okAccount, $key, $results['post']);
+                    $legacyId = $task->publication->metadata['legacy_run_id'] ?? null;
+                    $key = $legacyId !== null ? "ok-loop:{$legacyId}:{$last->timestamp}" : "ok-loop-task:{$task->id}:{$last->timestamp}";
+                    $results['repeated_moment'] = $publisher->moment($offer, $offer->agent->okAccount, $key, $task->parentTask->external_id);
                     $results['moment_repeated_at'] = now()->toIso8601String();
-                    $run->update(['results' => $results]);
+                    $task->update(['result' => $results]);
                 });
             } catch (Throwable $error) {
                 $failed = true;
-                Log::channel('ok')->error('Не удалось повторить Момент', ['run_id' => $candidate->id, 'error_type' => $error::class]);
+                Log::channel('ok')->error('Не удалось повторить Момент', ['task_id' => $candidate->id, 'error_type' => $error::class]);
             }
         }
+
         return $failed ? self::FAILURE : self::SUCCESS;
     }
 }

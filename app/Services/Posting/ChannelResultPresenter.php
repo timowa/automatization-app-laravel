@@ -6,8 +6,7 @@ namespace App\Services\Posting;
 
 use App\Enums\PublicationTaskStatus;
 use App\Models\Offer;
-use App\Models\OfferChannelRun;
-use App\Models\PublicationTask;
+use App\Models\Publication;
 use App\Services\PublicationTaskErrorPresenter;
 
 final class ChannelResultPresenter
@@ -16,37 +15,34 @@ final class ChannelResultPresenter
 
     public function present(Offer $offer): array
     {
-        return $offer->channelRuns->map(function (OfferChannelRun $run) use ($offer): array {
-            $state = $run->state;
-            $reason = $run->reason;
-            if ($state === 'vk_tasks') {
-                $tasks = $offer->publication?->tasks ?? collect();
-                $failed = $tasks->filter(fn (PublicationTask $task) => $task->status === PublicationTaskStatus::FAILED);
+        return $offer->publications->map(function (Publication $publication): array {
+            $state = $publication->state;
+            $reason = $publication->reason;
+            if ($state === 'tasks') {
+                $tasks = $publication->tasks;
+                $failed = $tasks->where('status', PublicationTaskStatus::FAILED);
                 if ($failed->isNotEmpty()) {
                     $state = 'failed';
-                    $reason = $failed->map(fn (PublicationTask $task) => $task->type->label().' — '.$this->errors->present($task->error))->implode(', ');
+                    $reason = $failed->map(fn ($task) => $task->type->label().' — '.$this->errors->present($task->error))->implode(', ');
                 } elseif ($tasks->isEmpty()) {
                     $state = 'failed';
                     $reason = 'Задачи публикации не найдены';
-                } elseif ($tasks->every(fn (PublicationTask $task) => $task->status === PublicationTaskStatus::SUCCESS)) {
+                } elseif ($tasks->every(fn ($task) => $task->status === PublicationTaskStatus::SUCCESS)) {
                     $state = $reason === null ? 'success' : 'skipped';
                 }
             }
 
             return [
-                'channel' => $run->channel,
-                'label' => $this->channels->definitions()[$run->channel]['label'] ?? $run->channel,
+                'channel' => $publication->channel,
+                'label' => $this->channels->definitions()[$publication->channel]['label'] ?? $publication->channel,
                 'state' => $state,
                 'status' => match ($state) {
-                    'success' => 'Выполнено',
-                    'skipped' => 'Пропущено',
-                    'failed', 'planning_failed' => 'Ошибка',
-                    default => 'В работе',
+                    'success' => 'Выполнено', 'skipped' => 'Пропущено',
+                    'failed', 'planning_failed' => 'Ошибка', default => 'В работе',
                 },
                 'reason' => $reason,
-                'retry_url' => $run->state === 'planning_failed' || ($run->channel !== 'vk' && $run->state === 'failed')
-                    ? route('offers.channels.retry', [$offer, $run->channel])
-                    : null,
+                'retry_url' => in_array($state, ['planning_failed', 'failed'], true)
+                    ? route('offers.channels.retry', [$publication->offer_id, $publication->channel]) : null,
             ];
         })->all();
     }

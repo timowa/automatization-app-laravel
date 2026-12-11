@@ -4,4 +4,4 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-final class CreateOkPostJob extends SendOfferChannel {}
+final class CreateOkPostJob extends ExecuteChannelTaskJob {}

@@ -13,10 +13,10 @@ use App\Helpers\PublicationTaskDependencyResolver;
 use App\Interfaces\VkStoriesTemplateInterface;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
-use App\Services\Posting\VkPostingGate;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\Stories\Templates\RentStoriesTemplate;
 use App\Services\Vk\Stories\Templates\SaleStoriesTemplate;
 use App\Services\Vk\Stories\VkStoriesContext;
@@ -58,7 +58,7 @@ class CreateVkStoriesJob implements ShouldQueue
             return;
         }
 
-        if (! app(VkPostingGate::class)->check($task)) {
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

@@ -4,6 +4,10 @@ namespace App\Helpers;
 
 use App\Enums\PublicationTaskType;
 use App\Jobs\ArchiveVkProductJob;
+use App\Jobs\CloseOkProductJob;
+use App\Jobs\CreateOkMomentJob;
+use App\Jobs\CreateOkPostJob;
+use App\Jobs\CreateOkRepostJob;
 use App\Jobs\CreateVkCommentJob;
 use App\Jobs\CreateVkLikeJob;
 use App\Jobs\CreateVkLoopStoryJob;
@@ -13,6 +17,8 @@ use App\Jobs\CreateVkRepostJob;
 use App\Jobs\CreateVkStoriesJob;
 use App\Jobs\EditVkProductJob;
 use App\Jobs\EndVkLoopStoryJob;
+use App\Jobs\ExecuteChannelTaskJob;
+use App\Jobs\PublishOkProductJob;
 use App\Jobs\UploadVkImagesJob;
 
 final class JobResolver
@@ -20,6 +26,12 @@ final class JobResolver
     public function resolve(PublicationTaskType $type): string
     {
         return match ($type) {
+            PublicationTaskType::OK_POST => CreateOkPostJob::class,
+            PublicationTaskType::OK_MOMENT => CreateOkMomentJob::class,
+            PublicationTaskType::OK_REPOST => CreateOkRepostJob::class,
+            PublicationTaskType::OK_PRODUCT => PublishOkProductJob::class,
+            PublicationTaskType::OK_CLOSE_PRODUCT => CloseOkProductJob::class,
+            PublicationTaskType::CHANNEL_ACTION => ExecuteChannelTaskJob::class,
             PublicationTaskType::VK_UPLOAD_IMAGES => UploadVkImagesJob::class,
             PublicationTaskType::VK_POST => CreateVkPostJob::class,
             PublicationTaskType::VK_STORY => CreateVkStoriesJob::class,

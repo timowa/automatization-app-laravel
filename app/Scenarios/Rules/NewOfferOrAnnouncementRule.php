@@ -15,7 +15,7 @@ class NewOfferOrAnnouncementRule extends ScenarioRule
             return true;
         }
 
-        $prevPublication = Publication::where('offer_id', $offerChanged->previous->id)
+        $prevPublication = Publication::where('channel', 'vk')->whereNotNull('scenario')->where('offer_id', $offerChanged->previous->id)
             ->orderByDesc('id')
             ->first();
 

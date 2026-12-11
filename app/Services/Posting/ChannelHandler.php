@@ -16,7 +16,7 @@ interface ChannelHandler
     public function supports(string $operation): bool;
 
     /**
-     * History contains successful runs for the same object on this channel.
+     * History contains successful publications for the same object on this channel.
      *
      * @return array{scenario: string, actions: list<array{id: string, operation: string, destination: string, depends_on?: list<string>}>}|null
      */

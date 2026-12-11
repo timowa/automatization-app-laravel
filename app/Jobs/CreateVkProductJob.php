@@ -12,12 +12,12 @@ use App\Helpers\VkApiErrorInspector;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
-use App\Services\Posting\VkPostingGate;
 use App\Models\VkGroup;
 use App\Models\VkProduct;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
@@ -56,7 +56,7 @@ class CreateVkProductJob implements ShouldQueue
             return;
         }
 
-        if (! app(VkPostingGate::class)->check($task)) {
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 
