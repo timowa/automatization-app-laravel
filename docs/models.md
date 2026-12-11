@@ -16,9 +16,12 @@ Fillable: `name`, `phone`.
 
 Связи:
 - `vkUser()` — HasOne `VkUser`.
+- `okAccount()` — HasOne `OkAccount`.
 - `offers()` — HasMany `Offer`.
 - `setting()` — HasOne `Setting`.
 - `welcomeCards()` / заявки — см. [friend-request-welcome.md](friend-request-welcome.md).
+
+Разрешения на автопубликацию хранятся отдельно в `agent_posting_channels` (пара `agent_id`, `channel` и флаг `enabled`).
 
 ### Offer
 
@@ -35,7 +38,8 @@ Enum-методы: `city()`, `deal()`, `category()`, `status()` — возвра
 Связи:
 - `agent()` — BelongsTo `Agent`.
 - `vkWallPosts()` — HasMany `VkWallPost`.
-- `publication()` — HasOne `Publication`.
+- `publication()` — HasOne `Publication` ВКонтакте с выбранным сценарием.
+- `publications()` — HasMany `Publication` по всем каналам.
 
 Спецметоды:
 - `getPrice()` — цена с коррекцией (SALE < 1M → ×100).
@@ -48,9 +52,9 @@ Enum-методы: `city()`, `deal()`, `category()`, `status()` — возвра
 
 Таблица: `publications`.
 
-Fillable: `offer_id`, `scenario`.
+Поля: `offer_id`, `channel`, `scenario`, `state`, `reason`, `metadata`. Пара `(offer_id, channel)` уникальна.
 
-Cast: `scenario` → `ScenarioType` enum.
+Casts: `scenario` → `ScenarioType`, `metadata` → array.
 
 Связи:
 - `tasks()` — HasMany `PublicationTask`.
@@ -64,7 +68,9 @@ Cast: `scenario` → `ScenarioType` enum.
 
 Fillable: `publication_id`, `type`, `status`, `error`, `external_id`, `dependent_task_id`.
 
-Casts: `type` → `PublicationTaskType`, `status` → `PublicationTaskStatus`.
+Дополнительные поля действия: `action_key`, `operation`, `destination`, `idempotency_key`, `result`.
+
+Casts: `type` → `PublicationTaskType`, `status` → `PublicationTaskStatus`, `result` → array.
 
 Связи:
 - `publication()` — BelongsTo `Publication`.
@@ -103,13 +109,17 @@ Fillable: `offer_id`, `post_id`, `owner_id`, `task_id`.
 Методы:
 - `getFullId()` — возвращает `"{owner_id}_{post_id}"` (формат VK).
 
-### VkGroup
+### ChannelGroup
 
-**Файл:** `app/Models/VkGroup.php`
+**Файл:** `app/Models/ChannelGroup.php`
 
-Таблица: `vk_groups`. Без timestamps.
+Таблица `channel_groups`. Без timestamps. Хранит внешний ID группы (`group_id`, BIGINT), город (`city`) и площадку (`channel`, enum `PostingChannel`). Индекс по `(channel, city)` используется при подборе групп. При миграции из `vk_groups` существующие записи получают канал `vk`.
 
-Fillable: `group_id` (int), `city` (int).
+### OkAccount
+
+**Файл:** `app/Models/OkAccount.php`
+
+Таблица `ok_accounts`. Один аккаунт на агента. Хранит `agent_id`, `profile_id`, `access_token`, `refresh_token` и `expires_at`. Оба токена шифруются при сохранении и скрыты при сериализации.
 
 ### VkProduct
 
@@ -183,7 +193,7 @@ Agent ──< Offer ──< VkWallPost
            │                └──> VkProduct
            │                └──> VkLoopStory
            │
-       VkGroup (справочник групп)
+       ChannelGroup (справочник групп ВК и ОК)
        
 VkWallPost ──< VkPostStat
 ```

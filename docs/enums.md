@@ -39,6 +39,7 @@
 |---|---|
 | `WAITING` | waiting |
 | `PENDING` | pending |
+| `QUEUED` | queued |
 | `PROCESSING` | processing |
 | `SUCCESS` | success |
 | `FAILED` | failed |
@@ -51,7 +52,9 @@
 
 | Case | Value |
 |---|---|
+| `VK_UPLOAD_IMAGES` | vk_upload_images |
 | `VK_POST` | vk_post |
+| `VK_LIKE` | vk_like |
 | `VK_COMMENT` | vk_comment |
 | `VK_STORY` | vk_story |
 | `VK_LOOP_STORY` | vk_loop_story |
@@ -60,6 +63,18 @@
 | `VK_CREATE_PRODUCT` | vk_create_product |
 | `VK_EDIT_PRODUCT` | vk_edit_product |
 | `VK_ARCHIVE_PRODUCT` | vk_archive_product |
+| `OK_POST` | ok_post |
+| `OK_MOMENT` | ok_moment |
+| `OK_REPOST` | ok_repost |
+| `OK_PRODUCT` | ok_product |
+| `OK_CLOSE_PRODUCT` | ok_close_product |
+| `CHANNEL_ACTION` | channel_action |
+
+### PostingChannel
+
+**Файл:** `app/Enums/PostingChannel.php`
+
+Строковое перечисление `VK = 'vk'` и `OK = 'ok'`. Используется в справочнике групп и при проверке формы управления группами.
 
 ### ScenarioType
 

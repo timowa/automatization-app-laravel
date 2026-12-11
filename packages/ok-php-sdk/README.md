@@ -121,7 +121,7 @@ $topicId = $ok->postUserTopic([
 
 ### Публикация с новым фото
 
-Для загрузки и публикации фото нужно право `PHOTO_CONTENT`. Сначала получите URL, затем передайте в `uploadPhotos()` по одному потоку на каждый запрошенный ID. URL и данные о сроке его действия возвращает ОК. Токены из ответа загрузки передаются в блок `photo` как `id`. [Получение URL](https://apiok.ru/dev/methods/rest/photosV2/photosV2.getUploadUrl) · [Пример загрузки ОК](https://apiok.ru/dev/examples/photo_upload)
+Для загрузки и публикации фото нужно право `PHOTO_CONTENT`. Для загрузки фото в группу передайте её ID через именованный аргумент `groupId` метода `getPhotoUploadUrl()`. Сначала получите URL, затем передайте в `uploadPhotos()` по одному потоку на каждый запрошенный ID. URL и данные о сроке его действия возвращает ОК. Токены из ответа загрузки передаются в блок `photo` как `id`. [Получение URL](https://apiok.ru/dev/methods/rest/photosV2/photosV2.getUploadUrl) · [Пример загрузки ОК](https://apiok.ru/dev/examples/photo_upload)
 
 ```php
 $upload = $ok->getPhotoUploadUrl();
@@ -155,4 +155,4 @@ composer test
 composer analyse
 ```
 
-Контрактные тесты подменяют транспорт и проверяют отправляемый HTTP-запрос. Интеграционную проверку профиля можно выполнить через `examples/current-user.php` с действующей сессией. Статус операций ведётся в [реестре](API-REGISTRY.md).
+Контрактные тесты подменяют транспорт и проверяют отправляемый HTTP-запрос.

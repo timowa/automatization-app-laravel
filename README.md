@@ -7,6 +7,14 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Автопубликация недвижимости
+
+Приложение принимает данные об объектах через `POST /offer` и публикует объявления на страницах агентов во ВКонтакте и Одноклассниках. Фоновые задачи также публикуют материалы в группах, создают товары, истории ВКонтакте и Моменты Одноклассников.
+
+- [Техническая документация](docs/README.md)
+- [Подключение и настройка Одноклассников](docs/ok-posting.md)
+- [Обновление приложения и перенос задач](docs/publications-and-tasks.md#обновление-установленного-приложения)
+
 ## phpMyAdmin для локальной разработки
 
 Запустите `docker compose up -d phpmyadmin`. Docker Compose также запустит MySQL, если он ещё не запущен.

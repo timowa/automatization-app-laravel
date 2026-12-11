@@ -25,7 +25,20 @@ Log::channel(...) / report(исключение)
 
 **Файл:** `config/logging.php`
 
-Файловые каналы `single`, `daily`, `job`, `vk`, `vk-reposts`, `vk-sync`, `vk-images`, `check_tokens`, `stats`, `llm` пишут JSONL. Имена файлов и ротация по суткам не изменились. Сбой записи в файл не прерывает исходную ошибку.
+Файловые каналы приложения пишут JSONL. Имена файлов и ротация по суткам не изменились. Сбой записи в файл не прерывает исходную ошибку.
+
+Ошибки публикации распределяются по каналам. Пути указаны относительно `storage/logs/`.
+
+| Действие | Канал | Файл |
+| --- | --- | --- |
+| Пост ОК на странице агента | `ok` | `ok/posts/error-YYYY-MM-DD.log` |
+| Загрузка фото в ОК | `ok-images` | `ok/images/error-YYYY-MM-DD.log` |
+| Репост в ОК | `ok-reposts` | `ok/reposts/error-YYYY-MM-DD.log` |
+| Создание, обновление и закрытие товара в ОК | `ok-products` | `ok/products/error-YYYY-MM-DD.log` |
+| Публикация и повтор Момента в ОК | `ok-stories` | `ok/Stories/error-YYYY-MM-DD.log` |
+| Подготовка и восстановление публикаций | `posting` | `posting/error-YYYY-MM-DD.log` |
+| Подключение аккаунта ОК | `ok-auth` | `ok/auth/error-YYYY-MM-DD.log` |
+| Создание, редактирование и архивация товара в ВК | `vk-products` | `vk/products/error-YYYY-MM-DD.log` |
 
 Канал `vk-reposts` заменяет прежний `vkRepost`. Файл: `storage/logs/vk/reposts/error-YYYY-MM-DD.log`. Туда пишутся и частичный провал репоста в группу, и ошибка всего вызова. Пока таких записей не было, файла нет: успешный репост остаётся в канале `job`.
 
@@ -161,7 +174,7 @@ Log::channel(...) / report(исключение)
 
 Повторяются фильтры сборщика: `--level`, `--event`, `--request`, `--component`, `--channel`, `--limit`, `--known`. Просмотр ограничен 50000 строками.
 
-Каналы и пути на сервере: `job` → `job-YYYY-MM-DD.log`; `vk` → `vk/posts/error-YYYY-MM-DD.log`; `vk-reposts` → `vk/reposts/error-YYYY-MM-DD.log`; `vk-sync` → `vk/sync/error-YYYY-MM-DD.log`; `vk-images` → `vk/images/error-YYYY-MM-DD.log`; `check_tokens` → `vk/tokens/error-YYYY-MM-DD.log`; `stats` → `vk/stats/error-YYYY-MM-DD.log`; `llm` → `llm/error-YYYY-MM-DD.log`.
+Пути каналов сборщика приведены выше и в `scripts/collect-prod-logs.mjs`. Канал `posting` проверяется непосредственно в журналах приложения. Остальные пути: `job` → `job-YYYY-MM-DD.log`; `vk` → `vk/posts/error-YYYY-MM-DD.log`; `vk-reposts` → `vk/reposts/error-YYYY-MM-DD.log`; `vk-sync` → `vk/sync/error-YYYY-MM-DD.log`; `vk-images` → `vk/images/error-YYYY-MM-DD.log`; `check_tokens` → `vk/tokens/error-YYYY-MM-DD.log`; `stats` → `vk/stats/error-YYYY-MM-DD.log`; `llm` → `llm/error-YYYY-MM-DD.log`.
 
 Проверка без сети и без доступа: `node scripts/collect-prod-logs.mjs --self-test`.
 
