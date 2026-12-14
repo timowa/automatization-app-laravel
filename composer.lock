@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ba1493660ed528840bf05931b13083d2",
+    "content-hash": "230627315db24da2796eddc1fa1f5dfa",
     "packages": [
         {
             "name": "brick/math",
@@ -5987,11 +5987,17 @@
         },
         {
             "name": "timowae/ok-php-sdk",
-            "version": "dev-master",
+            "version": "v1.0.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/timowa/ok-php-sdk.git",
+                "reference": "c6e5dbc4cd9d8a76fac719d8098a0a413fbc8617"
+            },
             "dist": {
-                "type": "path",
-                "url": "packages/ok-php-sdk",
-                "reference": "0b6d4f7ab2304a4465857513c67362bf76573c04"
+                "type": "zip",
+                "url": "https://api.github.com/repos/timowa/ok-php-sdk/zipball/c6e5dbc4cd9d8a76fac719d8098a0a413fbc8617",
+                "reference": "c6e5dbc4cd9d8a76fac719d8098a0a413fbc8617",
+                "shasum": ""
             },
             "require": {
                 "php": "^8.3",
@@ -6010,18 +6016,16 @@
                     "Timowae\\OkSdk\\": "src/"
                 }
             },
-            "scripts": {
-                "test": [
-                    "phpunit"
-                ],
-                "analyse": [
-                    "phpstan analyse --no-progress"
-                ]
-            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
             "description": "PHP SDK for the Odnoklassniki API",
-            "transport-options": {
-                "relative": true
-            }
+            "support": {
+                "issues": "https://github.com/timowa/ok-php-sdk/issues",
+                "source": "https://github.com/timowa/ok-php-sdk/tree/v1.0.0"
+            },
+            "time": "2026-12-11T07:11:49+00:00"
         },
         {
             "name": "vkcom/vk-php-sdk",
@@ -9672,14 +9676,12 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {
-        "timowae/ok-php-sdk": 20
-    },
+    "stability-flags": {},
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
         "php": "^8.3"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }

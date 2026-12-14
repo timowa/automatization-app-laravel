@@ -15,6 +15,17 @@
 - [Подключение и настройка Одноклассников](docs/ok-posting.md)
 - [Обновление приложения и перенос задач](docs/publications-and-tasks.md#обновление-установленного-приложения)
 
+## SDK Одноклассников
+
+Приложение использует пакет [timowae/ok-php-sdk](https://packagist.org/packages/timowae/ok-php-sdk) из Packagist. В `composer.json` задан диапазон `^1.0`, а конкретную версию и ссылку на архив [GitHub](https://github.com/timowa/ok-php-sdk) фиксирует `composer.lock`. Установите зависимости и проверьте источник пакета из корня проекта.
+
+```bash
+composer install
+composer show timowae/ok-php-sdk
+```
+
+Для версии `v1.0.0` в выводе ожидаются источник `[git]` и архив `[zip]` с GitHub. Если видите `dev-master` и `[path]`, проверьте, что в развёрнутую ветку попали оба файла Composer с переходом на Packagist.
+
 ## phpMyAdmin для локальной разработки
 
 Запустите `docker compose up -d phpmyadmin`. Docker Compose также запустит MySQL, если он ещё не запущен.
