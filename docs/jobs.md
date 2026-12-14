@@ -76,7 +76,7 @@
 Поток:
 1. Через `task->parentTask` находит родительскую задачу (VK_POST).
 2. Через `external_id` родительской задачи находит `VkWallPost`.
-3. Выбирает группы из `vk_groups` для городов, допустимых по `City::acceptedGroupCities()`.
+3. Выбирает группы ВК из `channel_groups` для городов, допустимых по `City::acceptedGroupCities()`.
 4. Вызывает `vkApi->createReposts(userId, postId, groupIds)` — использует VKScript `execute()` для пакетного репоста (до 25 групп за один вызов).
 5. Проверяет результат каждого репоста. Неудача группы и ошибка вызова пишутся в канал `vk-reposts` (`storage/logs/vk/reposts/error.log`). Короткое предупреждение по задаче остаётся в канале `job`.
 
@@ -138,7 +138,7 @@
 Создаёт товар (market item) в группах ВК.
 
 Поток:
-1. Выбирает группы из `vk_groups` для городов, допустимых по `City::acceptedGroupCities()`.
+1. Выбирает группы ВК из `channel_groups` для городов, допустимых по `City::acceptedGroupCities()`.
 2. Создаёт `VkPostContext` для формирования названия, описания, цены.
 3. Для каждой группы, где товара ещё нет:
    - `uploadMarketPhoto`. Если главного фото нет, `market.add` не вызывается.

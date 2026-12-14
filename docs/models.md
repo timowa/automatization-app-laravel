@@ -109,11 +109,11 @@ Fillable: `offer_id`, `post_id`, `owner_id`, `task_id`.
 Методы:
 - `getFullId()` — возвращает `"{owner_id}_{post_id}"` (формат VK).
 
-### VkGroup
+### ChannelGroup
 
-**Файл:** `app/Models/VkGroup.php`
+**Файл:** `app/Models/ChannelGroup.php`
 
-Таблица `vk_groups` хранит ID группы ВК (`group_id`) и город (`city`). Оба поля целочисленные. Для ОК список групп берётся из [настроек агента в конфигурации](ok-posting.md#группы-ок).
+Таблица `channel_groups` хранит площадку (`channel`, `PostingChannel`), ID группы (`group_id`, BIGINT) и город (`city`). Пара `(channel, group_id)` уникальна. Для подбора групп используется индекс по площадке и городу.
 
 ### OkAccount
 

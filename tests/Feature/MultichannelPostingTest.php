@@ -15,6 +15,7 @@ use App\Jobs\UploadVkImagesJob;
 use App\Listeners\ProcessOfferListener;
 use App\Logging\StructuredJsonFormatter;
 use App\Models\Agent;
+use App\Models\ChannelGroup;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
@@ -485,8 +486,10 @@ it('reshares listings, updates a group product after a price drop and closes it 
     config([
         'posting.channels.ok.enabled' => true,
         'posting.channels.ok.default' => true,
-        'posting.channels.ok.agent_groups' => [$agent->id => ['12345']],
     ]);
+    ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => 12345]);
+    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 67890]);
+    ChannelGroup::factory()->create(['channel' => 'vk', 'group_id' => 12346]);
     $requests = [];
     $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
         '"101"', '"102"', '{"success":true,"product_id":"103"}',

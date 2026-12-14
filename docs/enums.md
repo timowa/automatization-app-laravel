@@ -70,7 +70,9 @@
 | `OK_CLOSE_PRODUCT` | ok_close_product |
 | `CHANNEL_ACTION` | channel_action |
 
-Каналы `vk` и `ok` заданы строковыми ключами в [config/posting.php](../config/posting.php). Их настройки и разрешения агентов читает `ChannelRegistry`.
+### PostingChannel
+
+[PostingChannel](../app/Enums/PostingChannel.php) определяет площадки справочника групп. Значения `vk` и `ok` соответствуют ключам [config/posting.php](../config/posting.php).
 
 ### ScenarioType
 
@@ -130,7 +132,7 @@
 | `ABAKAN` | 1 | Абакан | abakan | Черногорск, Усть-Абакан |
 | `KYZYL` | 2 | Кызыл | kyzyl | Кызылский кожуун |
 
-> `acceptedGroupCities()` задаёт выбор групп ВК. Для Абакана подходят группы обоих городов, для Кызыла — только кызыльские.
+> `acceptedGroupCities()` задаёт выбор групп ВК и ОК. Для Абакана подходят группы обоих городов, для Кызыла — только кызыльские.
 
 ## VK-перечисления
 

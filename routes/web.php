@@ -4,6 +4,7 @@ use App\Http\Controllers\AgentController;
 use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChangelogController;
+use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\MiscController;
 use App\Http\Controllers\OfferAdminController;
 use App\Http\Controllers\OfferController;
@@ -53,6 +54,9 @@ Route::middleware(AdminAuthMiddleware::class)->group(function () {
     Route::get('/offers/{offer}/status', [OfferAdminController::class, 'status'])->whereNumber('offer')->name('offers.status');
     Route::post('/offers/{offer}/retry', [OfferAdminController::class, 'retry'])->whereNumber('offer')->name('offers.retry');
     Route::get('/misc', [MiscController::class, 'index'])->name('misc');
+    Route::post('/misc/groups', [ChannelGroupController::class, 'store'])->name('misc.groups.store');
+    Route::put('/misc/groups/{group}', [ChannelGroupController::class, 'update'])->whereNumber('group')->name('misc.groups.update');
+    Route::delete('/misc/groups/{group}', [ChannelGroupController::class, 'destroy'])->whereNumber('group')->name('misc.groups.destroy');
     Route::put('/misc/texts/{key}', [MiscController::class, 'updateText'])->name('misc.texts.update');
     Route::post('/misc/comments', [MiscController::class, 'storeComment'])->name('misc.comments.store');
     Route::put('/misc/comments/{id}', [MiscController::class, 'updateComment'])->whereNumber('id')->name('misc.comments.update');

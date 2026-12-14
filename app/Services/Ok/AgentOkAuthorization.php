@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Ok;
 
+use App\Enums\PostingChannel;
 use App\Models\Agent;
 use App\Models\OkAccount;
+use App\Services\Posting\ChannelGroupDirectory;
 use GuzzleHttp\Psr7\HttpFactory;
 use Psr\Http\Client\ClientInterface;
 use SensitiveParameter;
@@ -16,7 +18,10 @@ use Timowae\OkSdk\RestCredentials;
 
 class AgentOkAuthorization
 {
-    public function __construct(private readonly ClientInterface $http) {}
+    public function __construct(
+        private readonly ClientInterface $http,
+        private readonly ChannelGroupDirectory $groups = new ChannelGroupDirectory,
+    ) {}
 
     public function isConfigured(): bool
     {
@@ -25,12 +30,13 @@ class AgentOkAuthorization
             && filled(config('services.ok.app_secret'));
     }
 
-    public function authorizationUrl(#[SensitiveParameter] string $state, ?Agent $agent = null): string
+    public function authorizationUrl(#[SensitiveParameter] string $state): string
     {
         $permissions = ['VALUABLE_ACCESS', 'PHOTO_CONTENT'];
-        if ($agent && config("posting.channels.ok.agent_groups.{$agent->id}", [])) {
+        if ($this->groups->hasGroups(PostingChannel::OK)) {
             $permissions[] = 'GROUP_CONTENT';
         }
+
         return $this->client()->authorizationUrl($state, $permissions);
     }
 

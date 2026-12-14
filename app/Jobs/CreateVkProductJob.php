@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
@@ -12,11 +12,11 @@ use App\Helpers\VkApiErrorInspector;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
-use App\Models\VkGroup;
 use App\Models\VkProduct;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
@@ -95,13 +95,8 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $acceptingCityValues = array_map(
-                fn (City $c) => $c->value,
-                $offerCity->acceptedGroupCities()
-            );
-
-            $cityGroupIds = VkGroup::whereIn('city', $acceptingCityValues)->pluck('group_id')->toArray();
-            if (empty($cityGroupIds)) {
+            $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
+            if ($cityGroupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,

@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\Vk;
 
-use App\Models\VkGroup;
+use App\Enums\PostingChannel;
+use Illuminate\Support\Facades\DB;
 use VK\Client\VKApiError;
 use VK\Exceptions\VKApiException;
 
@@ -314,9 +315,7 @@ class FakeVkApiService extends VkApiService
 
     public function getGroupsWithMarketForUser(int $userId): array
     {
-        $groups = VkGroup::all();
-
-        return $groups->pluck('group_id')->toArray();
+        return DB::table('channel_groups')->where('channel', PostingChannel::VK->value)->pluck('group_id')->all();
     }
 
     public function uploadMarketPhoto(int $groupId, array $imagePaths): array

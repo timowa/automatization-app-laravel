@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
-use App\Models\VkGroup;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use Illuminate\Bus\Queueable;
@@ -79,13 +79,8 @@ class CreateVkRepostJob implements ShouldQueue
                 return;
             }
 
-            $acceptingCityValues = array_map(
-                fn (City $c) => $c->value,
-                $offerCity->acceptedGroupCities()
-            );
-
-            $groups = VkGroup::whereIn('city', $acceptingCityValues)->get();
-            if ($groups->isEmpty()) {
+            $groupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
+            if ($groupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS]);
                 Log::channel('job')->info('Репост не выполнен: нет групп для города', [
                     'offer' => $offer->code,
@@ -107,8 +102,6 @@ class CreateVkRepostJob implements ShouldQueue
             if (! $vkUser || $vkUser->getToken() === '') {
                 throw new NotFoundException('Для агента не задан токен');
             }
-
-            $groupIds = $groups->pluck('group_id')->toArray();
 
             $vkApi->setToken($vkUser->getToken());
             try {

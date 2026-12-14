@@ -16,7 +16,7 @@ class VkGroupSeeder extends Seeder
 
         preg_match('/INSERT INTO `vk_groups` \([^)]+\) VALUES[\s\S]*?;/', $sql, $matches);
         if (! empty($matches[0])) {
-            DB::unprepared($matches[0]);
+            DB::unprepared(str_replace('`vk_groups`', '`channel_groups`', $matches[0]));
         }
     }
 }

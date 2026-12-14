@@ -7,6 +7,7 @@ namespace App\Services\Ok;
 use App\DTO\OfferChanged;
 use App\Enums\Deal;
 use App\Enums\OfferStatus;
+use App\Enums\PostingChannel;
 use App\Enums\ScenarioType;
 use App\Models\Agent;
 use App\Models\Offer;
@@ -14,6 +15,7 @@ use App\Models\PublicationTask;
 use App\Scenarios\Rules\AgentChangedRule;
 use App\Scenarios\Rules\FirstArchiveRecordRule;
 use App\Scenarios\Rules\PriceDecreasedRule;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\ChannelHandler;
 use Illuminate\Database\Eloquent\Builder;
 use InvalidArgumentException;
@@ -25,7 +27,10 @@ final class OkPostingChannel implements ChannelHandler
 
     private const PROFILE = 'profile';
 
-    public function __construct(private readonly OkProfilePublisher $publisher) {}
+    public function __construct(
+        private readonly OkProfilePublisher $publisher,
+        private readonly ChannelGroupDirectory $directory,
+    ) {}
 
     public function connected(Agent $agent): bool
     {
@@ -92,8 +97,7 @@ final class OkPostingChannel implements ChannelHandler
 
     private function groups(Offer $offer): array
     {
-        return array_values(array_filter(array_map('strval', config("posting.channels.ok.agent_groups.{$offer->agent_id}", [])),
-            static fn ($group) => preg_match('/^[1-9][0-9]*$/D', $group)));
+        return array_map('strval', $this->directory->idsFor(PostingChannel::OK, $offer->city()));
     }
 
     private function productId(Offer $offer, string $group): ?string
