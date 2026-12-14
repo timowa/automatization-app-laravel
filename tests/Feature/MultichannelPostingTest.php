@@ -480,6 +480,42 @@ it('creates one durable VK plan when two processes handle the same event', funct
     }
 });
 
+it('plans OK group tasks only for the next eligible publication after adding a group', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $account = $agent->okAccount()->create(['access_token' => 'fake-before']);
+    $mock = new MockHandler([new Response(200, [], '"101"')]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(
+        new Client(['handler' => HandlerStack::create($mock)]),
+    ));
+    $code = 'ok-'.Str::random(8);
+    $original = postingRun(sendPostingOffer($this, $agent, $code), 'ok');
+    expect(postingResults($original))->toBe(['post' => '101']);
+
+    $group = '70000000000001';
+    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2, 'group_id' => $group]);
+    $account->update(['access_token' => 'fake-after']);
+    $this->artisan('posting:recover')->assertSuccessful();
+    $duplicate = sendPostingOffer($this, $agent, $code);
+    expect($duplicate->skip_reason)->toBe(\App\Actions\ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
+        ->and($duplicate->publications()->exists())->toBeFalse()
+        ->and($original->tasks()->pluck('action_key')->all())->toBe(['post']);
+
+    Queue::fake([CreateOkPostJob::class, \App\Jobs\PublishOkProductJob::class, \App\Jobs\CreateOkRepostJob::class]);
+    $next = postingRun(sendPostingOffer($this, $agent, $code, 685000), 'ok');
+    $tasks = $next->tasks->keyBy('action_key');
+    expect($tasks)->toHaveCount(3)
+        ->and($tasks["reshare-$group"]->dependent_task_id)->toBe($tasks['post']->id)
+        ->and($tasks["reshare-$group"]->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and($tasks["product-$group"]->dependent_task_id)->toBeNull()
+        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::QUEUED);
+    Queue::assertNotPushed(\App\Jobs\CreateOkRepostJob::class);
+    Queue::assertPushed(\App\Jobs\PublishOkProductJob::class, 1);
+    $mock->append(new Response(200, [], '"102"'));
+    $this->app->call([new CreateOkPostJob($tasks['post']->id), 'handle']);
+    Queue::assertPushed(\App\Jobs\CreateOkRepostJob::class, 1);
+});
+
 it('reshares listings, updates a group product after a price drop and closes it on withdrawal', function (): void {
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake', 'expires_at' => now()->addHour()]);
