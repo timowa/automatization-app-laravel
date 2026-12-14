@@ -11,7 +11,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (DB::table('vk_groups')->groupBy('group_id')->havingRaw('COUNT(*) > 1')->exists()) {
+        if (DB::table('vk_groups')->select('group_id')->groupBy('group_id')->havingRaw('COUNT(*) > 1')->exists()) {
             throw new RuntimeException('Проверьте повторяющиеся ID групп в vk_groups перед переносом.');
         }
 
