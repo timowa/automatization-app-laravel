@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Enums\StandardTextKey;
 use App\Http\Requests\StoreStandardCommentRequest;
 use App\Http\Requests\UpdateStandardCommentRequest;
@@ -13,16 +15,30 @@ use App\Services\StandardCommentService;
 use App\Services\StandardTextRenderer;
 use App\Services\StandardTextService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 class MiscController extends Controller
 {
     public function index(
+        Request $request,
         StandardTextService $texts,
         StandardCommentService $comments,
     ): View {
+        $showGroups = $request->query('tab') === 'groups';
+        $groups = $showGroups
+            ? DB::table('channel_groups')->orderBy('channel')->orderByDesc('id')->get()
+            : collect();
+        $editingGroup = $groups->firstWhere('id', $request->integer('edit'));
+
         return view('misc', [
+            'showGroups' => $showGroups,
+            'groups' => $groups,
+            'editingGroup' => $editingGroup,
+            'groupCities' => City::cases(),
+            'groupChannels' => PostingChannel::cases(),
             'texts' => $texts->allBodiesByKey(),
             'comments' => $comments->allOrdered(),
             'placeholders' => StandardTextRenderer::placeholders(),

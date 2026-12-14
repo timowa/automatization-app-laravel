@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Actions\ReceiveOfferWebhookAction;
 use App\Actions\RetryOfferFailedTasksAction;
 use App\Enums\City;
 use App\Enums\Deal;
@@ -63,12 +64,19 @@ class OfferAdminController extends Controller
         $statusFilter = $request->has('status')
             ? $request->input('status')
             : (string) OfferStatus::ACTIVE->value;
+        $hideDuplicates = $request->boolean('hide_duplicates', true);
 
         $query = Offer::query()
             ->select('offers.*')
             ->leftJoin('agents', 'agents.id', '=', 'offers.agent_id')
             ->leftJoin('publications', fn ($join) => $join->on('publications.offer_id', '=', 'offers.id')->where('publications.channel', 'vk'))
             ->with(['agent', 'publication.tasks', 'publications.tasks']);
+
+        if ($hideDuplicates) {
+            $query->where(fn ($query) => $query
+                ->whereNull('offers.skip_reason')
+                ->orWhere('offers.skip_reason', '!=', ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE));
+        }
 
         if ($request->filled('agent_id')) {
             $query->where('offers.agent_id', (int) $request->input('agent_id'));
@@ -116,6 +124,7 @@ class OfferAdminController extends Controller
             'deal' => $request->input('deal'),
             'status' => $statusFilter,
             'code' => $request->input('code'),
+            'hide_duplicates' => $hideDuplicates,
         ];
 
         return view('offers-list', [

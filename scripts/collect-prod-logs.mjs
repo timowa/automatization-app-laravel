@@ -10,10 +10,17 @@ export const CHANNELS = [
   ['job', 'job-{date}.log'],
   ['vk', 'vk/posts/error-{date}.log'],
   ['vk-reposts', 'vk/reposts/error-{date}.log'],
+  ['vk-products', 'vk/products/error-{date}.log'],
   ['vk-sync', 'vk/sync/error-{date}.log'],
   ['vk-images', 'vk/images/error-{date}.log'],
   ['check_tokens', 'vk/tokens/error-{date}.log'],
   ['stats', 'vk/stats/error-{date}.log'],
+  ['ok', 'ok/posts/error-{date}.log'],
+  ['ok-images', 'ok/images/error-{date}.log'],
+  ['ok-reposts', 'ok/reposts/error-{date}.log'],
+  ['ok-products', 'ok/products/error-{date}.log'],
+  ['ok-stories', 'ok/Stories/error-{date}.log'],
+  ['ok-auth', 'ok/auth/error-{date}.log'],
   ['llm', 'llm/error-{date}.log'],
 ];
 

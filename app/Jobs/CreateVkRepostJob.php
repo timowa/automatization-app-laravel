@@ -10,7 +10,6 @@ use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
-use App\Models\VkGroup;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
@@ -21,6 +20,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use VK\Exceptions\VKApiException;
 
@@ -84,8 +84,9 @@ class CreateVkRepostJob implements ShouldQueue
                 $offerCity->acceptedGroupCities()
             );
 
-            $groups = VkGroup::whereIn('city', $acceptingCityValues)->get();
-            if ($groups->isEmpty()) {
+            $groupIds = DB::table('channel_groups')->where('channel', 'vk')
+                ->whereIn('city', $acceptingCityValues)->distinct()->pluck('group_id')->all();
+            if ($groupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS]);
                 Log::channel('job')->info('Репост не выполнен: нет групп для города', [
                     'offer' => $offer->code,
@@ -107,8 +108,6 @@ class CreateVkRepostJob implements ShouldQueue
             if (! $vkUser || $vkUser->getToken() === '') {
                 throw new NotFoundException('Для агента не задан токен');
             }
-
-            $groupIds = $groups->pluck('group_id')->toArray();
 
             $vkApi->setToken($vkUser->getToken());
             try {

@@ -2,21 +2,23 @@
 
 namespace Database\Factories;
 
-use App\Models\VkGroup;
+use App\Enums\PostingChannel;
+use App\Models\ChannelGroup;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory\u003cVkGroup\u003e
+ * @extends Factory\u003cChannelGroup\u003e
  */
-class VkGroupFactory extends Factory
+class ChannelGroupFactory extends Factory
 {
-    protected $model = VkGroup::class;
+    protected $model = ChannelGroup::class;
 
     public function definition(): array
     {
         return [
             'group_id' => fake()->unique()->numberBetween(100000000, 999999999),
             'city' => 2,
+            'channel' => PostingChannel::VK,
         ];
     }
 }

@@ -18,11 +18,13 @@ final class ChannelResultPresenter
         return $offer->publications->map(function (Publication $publication): array {
             $state = $publication->state;
             $reason = $publication->reason;
+            $partiallyCompleted = false;
             if ($state === 'tasks') {
                 $tasks = $publication->tasks;
                 $failed = $tasks->where('status', PublicationTaskStatus::FAILED);
                 if ($failed->isNotEmpty()) {
                     $state = 'failed';
+                    $partiallyCompleted = $tasks->contains('status', PublicationTaskStatus::SUCCESS);
                     $reason = $failed->map(fn ($task) => $task->type->label().' — '.$this->errors->present($task->error))->implode(', ');
                 } elseif ($tasks->isEmpty()) {
                     $state = 'failed';
@@ -36,6 +38,11 @@ final class ChannelResultPresenter
                 'channel' => $publication->channel,
                 'label' => $this->channels->definitions()[$publication->channel]['label'] ?? $publication->channel,
                 'state' => $state,
+                'summary_status' => match (true) {
+                    $state === 'success' => 'Выполнено',
+                    $partiallyCompleted => 'Были ошибки',
+                    default => 'Не выполнено',
+                },
                 'status' => match ($state) {
                     'success' => 'Выполнено', 'skipped' => 'Пропущено',
                     'failed', 'planning_failed' => 'Ошибка', default => 'В работе',

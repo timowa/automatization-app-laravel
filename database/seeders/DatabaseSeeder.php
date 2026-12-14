@@ -16,7 +16,7 @@ class DatabaseSeeder extends Seeder
             OfferSeeder::class,
             OfferImageSeeder::class,
             VkUserSeeder::class,
-            VkGroupSeeder::class,
+            ChannelGroupSeeder::class,
             PublicationSeeder::class,
             PublicationTaskSeeder::class,
             VkLoopStorySeeder::class,

@@ -100,7 +100,7 @@ class ArchiveVkProductJob implements ShouldQueue
                 try {
                     $vkApi->archiveProductsBatch($chunk);
                 } catch (\Throwable $th) {
-                    Log::channel('vk')->error('Ошибка архивации товаров в чанке', [
+                    Log::channel('vk-products')->error('Ошибка архивации товаров в чанке', [
                         'chunk_index' => $index,
                         'offer_id' => $offer->id,
                         'error' => $th->getMessage(),
@@ -129,7 +129,7 @@ class ArchiveVkProductJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка архивации товаров по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-products')->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -139,7 +139,7 @@ class ArchiveVkProductJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка архивации товаров по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-products')->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

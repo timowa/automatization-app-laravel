@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services\Ok;
 
+use App\Enums\PostingChannel;
 use App\Models\Agent;
 use App\Models\OkAccount;
 use GuzzleHttp\Psr7\HttpFactory;
+use Illuminate\Support\Facades\DB;
 use Psr\Http\Client\ClientInterface;
 use SensitiveParameter;
 use Timowae\OkSdk\Auth\OAuthClient;
@@ -28,7 +30,7 @@ class AgentOkAuthorization
     public function authorizationUrl(#[SensitiveParameter] string $state, ?Agent $agent = null): string
     {
         $permissions = ['VALUABLE_ACCESS', 'PHOTO_CONTENT'];
-        if ($agent && config("posting.channels.ok.agent_groups.{$agent->id}", [])) {
+        if ($agent && DB::table('channel_groups')->where('channel', PostingChannel::OK->value)->exists()) {
             $permissions[] = 'GROUP_CONTENT';
         }
         return $this->client()->authorizationUrl($state, $permissions);

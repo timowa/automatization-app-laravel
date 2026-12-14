@@ -62,7 +62,7 @@ final class PublishOkLoopMoments extends Command
                 });
             } catch (Throwable $error) {
                 $failed = true;
-                Log::channel('ok')->error('Не удалось повторить Момент', ['task_id' => $candidate->id, 'error_type' => $error::class]);
+                Log::channel('ok-stories')->error('Не удалось повторить Момент', ['task_id' => $candidate->id, 'error_type' => $error::class]);
             }
         }
 

@@ -250,6 +250,11 @@
             <button type="submit" class="px-3 py-1.5 bg-blue-600 text-white rounded text-sm font-semibold">Найти</button>
             <a href="/offers" class="px-3 py-1.5 border rounded text-sm text-gray-600">Сбросить</a>
         </div>
+        <label class="flex items-center gap-2 text-sm text-gray-700 md:col-span-6">
+            <input type="hidden" name="hide_duplicates" value="0">
+            <input type="checkbox" name="hide_duplicates" value="1" @checked($filters['hide_duplicates'])>
+            Скрыть дубликаты
+        </label>
     </form>
 
     @php
@@ -330,7 +335,7 @@
                                 <div class="offer-channel-results space-y-1 text-xs">
                                     @foreach ($row['channels'] as $channel)
                                         <div>
-                                            <span>{{ $channel['label'] }} · {{ $channel['status'] }}{{ $channel['reason'] ? ' · '.$channel['reason'] : '' }}</span>
+                                            <span>{{ $channel['label'] }} · {{ $channel['summary_status'] }}</span>
                                             @if ($channel['retry_url'])
                                                 <form method="POST" action="{{ $channel['retry_url'] }}">
                                                     @csrf
@@ -348,7 +353,7 @@
                             </div>
                         </td>
                         <td class="px-3 py-2">
-                            <a href="/offers?code={{ urlencode($offer->code) }}" class="text-blue-600 hover:underline font-medium">{{ $offer->code }}</a>
+                            <a href="/offers?code={{ urlencode($offer->code) }}{{ $filters['hide_duplicates'] ? '' : '&hide_duplicates=0' }}" class="text-blue-600 hover:underline font-medium">{{ $offer->code }}</a>
                             <div>
                                 <button type="button" class="offer-toggle-tasks mt-1 text-xs text-gray-500 hover:text-gray-800 underline" data-offer-id="{{ $offer->id }}">
                                     Посмотреть задачи
@@ -573,7 +578,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const container = statusBox.querySelector('.offer-channel-results');
             container.replaceChildren(...data.channels.map((channel) => {
                 const row = document.createElement('div');
-                row.textContent = [channel.label, channel.status, channel.reason].filter(Boolean).join(' · ');
+                row.textContent = [channel.label, channel.summary_status].join(' · ');
                 if (channel.retry_url) {
                     const form = document.createElement('form');
                     form.method = 'POST';

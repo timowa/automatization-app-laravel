@@ -63,6 +63,15 @@ return [
             ...$jsonTap('vk-reposts'),
         ],
 
+        'vk-products' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/vk/products/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('vk-products'),
+        ],
+
         'vk-sync' => [
             'driver' => 'daily',
             'path' => storage_path('logs/vk/sync/error.log'),
@@ -106,6 +115,42 @@ return [
             'days' => 7,
             'replace_placeholders' => true,
             ...$jsonTap('ok'),
+        ],
+
+        'ok-images' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/images/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok-images'),
+        ],
+
+        'ok-reposts' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/reposts/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok-reposts'),
+        ],
+
+        'ok-products' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/products/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok-products'),
+        ],
+
+        'ok-stories' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/Stories/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok-stories'),
         ],
 
         'ok-auth' => [

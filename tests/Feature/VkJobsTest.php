@@ -26,7 +26,7 @@ use App\Models\Offer;
 use App\Models\OfferImage;
 use App\Models\Publication;
 use App\Models\PublicationTask;
-use App\Models\VkGroup;
+use App\Models\ChannelGroup;
 use App\Models\VkLoopStory;
 use App\Models\VkProduct;
 use App\Models\VkUser;
@@ -187,7 +187,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_repost_job_success(): void
     {
-        $group = VkGroup::factory()->create();
+        $group = ChannelGroup::factory()->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -212,8 +212,9 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_repost_job_filters_by_city_mapping(): void
     {
-        $abakanGroup = VkGroup::factory()->create(['city' => 1]);
-        $kyzylGroup = VkGroup::factory()->create(['city' => 2]);
+        $abakanGroup = ChannelGroup::factory()->create(['city' => 1]);
+        $kyzylGroup = ChannelGroup::factory()->create(['city' => 2]);
+        ChannelGroup::factory()->create(['city' => 2, 'channel' => 'ok']);
         $postTask = $this->createPostTaskForCity(2);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -238,8 +239,8 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_repost_job_abakan_offer_goes_to_all_groups(): void
     {
-        $abakanGroup = VkGroup::factory()->create(['city' => City::ABAKAN->value]);
-        $kyzylGroup = VkGroup::factory()->create(['city' => City::KYZYL->value]);
+        $abakanGroup = ChannelGroup::factory()->create(['city' => City::ABAKAN->value]);
+        $kyzylGroup = ChannelGroup::factory()->create(['city' => City::KYZYL->value]);
         $postTask = $this->createPostTaskForCity(City::ABAKAN->value);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -288,7 +289,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_repost_job_succeeds_when_user_has_no_posting_rights(): void
     {
-        VkGroup::factory()->create(['city' => City::KYZYL->value]);
+        ChannelGroup::factory()->create(['city' => City::KYZYL->value]);
         $postTask = $this->createPostTaskForCity(City::KYZYL->value);
         $vkUser = VkUser::query()->where('agent_id', $postTask->publication->offer->agent_id)->first();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
@@ -670,7 +671,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_success(): void
     {
-        VkGroup::factory()->count(2)->create();
+        ChannelGroup::factory()->count(2)->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -833,7 +834,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_chunks_large_group_lists(): void
     {
-        VkGroup::factory()->count(30)->create();
+        ChannelGroup::factory()->count(30)->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -859,8 +860,8 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_filters_by_city_mapping(): void
     {
-        $abakanGroup = VkGroup::factory()->create(['city' => 1]);
-        $kyzylGroup = VkGroup::factory()->create(['city' => 2]);
+        $abakanGroup = ChannelGroup::factory()->create(['city' => 1]);
+        $kyzylGroup = ChannelGroup::factory()->create(['city' => 2]);
         $postTask = $this->createPostTaskForCity(2);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -889,8 +890,8 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_abakan_offer_goes_to_all_groups(): void
     {
-        $abakanGroup = VkGroup::factory()->create(['city' => City::ABAKAN->value]);
-        $kyzylGroup = VkGroup::factory()->create(['city' => City::KYZYL->value]);
+        $abakanGroup = ChannelGroup::factory()->create(['city' => City::ABAKAN->value]);
+        $kyzylGroup = ChannelGroup::factory()->create(['city' => City::KYZYL->value]);
         $postTask = $this->createPostTaskForCity(City::ABAKAN->value);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -941,7 +942,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_fails_when_zero_products_created(): void
     {
-        VkGroup::factory()->count(2)->create();
+        ChannelGroup::factory()->count(2)->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -1125,7 +1126,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_fails_without_main_photo(): void
     {
-        VkGroup::factory()->count(2)->create();
+        ChannelGroup::factory()->count(2)->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -1151,7 +1152,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_fails_when_only_some_groups_have_no_photo(): void
     {
-        VkGroup::factory()->count(2)->create();
+        ChannelGroup::factory()->count(2)->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -1179,7 +1180,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_defers_on_flood_control(): void
     {
-        VkGroup::factory()->create();
+        ChannelGroup::factory()->create();
         $postTask = $this->createPostTask();
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);

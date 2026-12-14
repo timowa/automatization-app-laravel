@@ -13,6 +13,7 @@ use App\Services\Vk\WallPost\VkPostGenerator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
@@ -54,12 +55,18 @@ final class OkProfilePublisher
     {
         $client = $this->authorization->publishingClient($account);
         $profileId = $account->profile_id ?: $client->getCurrentUser()->uid();
-        $url = "https://ok.ru/profile/{$profileId}/status/{$postId}";
+        $url = "https://ok.ru/profile/{$profileId}/statuses/{$postId}";
         $context = app(\App\Services\Vk\Stories\VkStoriesContextFactory::class)->forOffer($offer, $postId);
         $template = $offer->deal() === \App\Enums\Deal::RENT_OUT
             ? new \App\Services\Vk\Stories\Templates\RentStoriesTemplate
             : new \App\Services\Vk\Stories\Templates\SaleStoriesTemplate;
-        $source = $this->downloadPhoto($context->image);
+        try {
+            $source = $this->downloadPhoto($context->image);
+        } catch (Throwable $error) {
+            $this->logPhotoFailure($offer, $error);
+
+            throw $error;
+        }
         $temporary = tmpfile();
         if ($temporary === false) {
             $source->close();
@@ -78,13 +85,20 @@ final class OkProfilePublisher
             }
         }
         try {
-            $upload = $client->getMomentUploadUrl();
-            $stream = \GuzzleHttp\Psr7\Utils::streamFor(\GuzzleHttp\Psr7\Utils::tryFopen($image, 'rb'));
             try {
-                [$token] = $client->uploadPhotos($upload, [$stream]);
-            } finally {
-                $stream->close();
+                $upload = $client->getMomentUploadUrl();
+                $stream = \GuzzleHttp\Psr7\Utils::streamFor(\GuzzleHttp\Psr7\Utils::tryFopen($image, 'rb'));
+                try {
+                    [$token] = $client->uploadPhotos($upload, [$stream]);
+                } finally {
+                    $stream->close();
+                }
+            } catch (Throwable $error) {
+                $this->logPhotoFailure($offer, $error);
+
+                throw $error;
             }
+
             return $this->once($offer, $key, fn () => $client->commitPhotoMoment($upload->photoIds[0], $token, $url));
         } finally {
             unlink($image);
@@ -107,7 +121,7 @@ final class OkProfilePublisher
             ['type' => 'text', 'text' => $offer->getAddressFromLocation()],
             ['type' => 'text', 'text' => $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($offer->deal() === \App\Enums\Deal::RENT_OUT ? ScenarioType::RENT : ScenarioType::SALE))],
         ];
-        $photos = $this->uploadPhotos($client, $offer);
+        $photos = $this->uploadPhotos($client, $offer, $group);
         if ($photos !== []) {
             $media[] = ['type' => 'photo', 'list' => array_map(static fn ($token) => ['id' => $token], $photos)];
         }
@@ -174,7 +188,7 @@ final class OkProfilePublisher
     }
 
     /** @return list<string> */
-    private function uploadPhotos(RestClient $client, Offer $offer): array
+    private function uploadPhotos(RestClient $client, Offer $offer, ?string $groupId = null): array
     {
         $photos = [];
         try {
@@ -182,12 +196,25 @@ final class OkProfilePublisher
                 $photos[] = $this->downloadPhoto($url);
             }
 
-            return $photos === [] ? [] : $client->uploadPhotos($client->getPhotoUploadUrl(count($photos)), $photos);
+            return $photos === [] ? [] : $client->uploadPhotos($client->getPhotoUploadUrl(count($photos), groupId: $groupId), $photos);
+        } catch (Throwable $error) {
+            $this->logPhotoFailure($offer, $error);
+
+            throw $error;
         } finally {
             foreach ($photos as $photo) {
                 $photo->close();
             }
         }
+    }
+
+    private function logPhotoFailure(Offer $offer, Throwable $error): void
+    {
+        Log::channel('ok-images')->error('Ошибка загрузки изображения для Одноклассников', [
+            'offer_id' => $offer->id,
+            'agent_id' => $offer->agent_id,
+            'exception' => $error,
+        ]);
     }
 
     private function downloadPhoto(string $url): StreamInterface

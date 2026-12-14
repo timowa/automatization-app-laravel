@@ -13,7 +13,7 @@
         "intervention/image": "^4.1",
         "laravel/framework": "^13.8",
         "laravel/tinker": "^3.0",
-        "timowae/ok-php-sdk": "@dev",
+        "timowae/ok-php-sdk": "dev-main",
         "vkcom/vk-php-sdk": "^5.131"
     },
     "require-dev": {
@@ -95,7 +95,7 @@
     "prefer-stable": true,
     "repositories": [{
         "name": "ok-php-sdk",
-        "type": "path",
-        "url": "packages/ok-php-sdk"
+        "type": "vcs",
+        "url": "https://github.com/timowa/ok-php-sdk.git"
     }]
 }

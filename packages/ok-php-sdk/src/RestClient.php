@@ -196,7 +196,7 @@ final class RestClient
         return $this->postUserTopic([['type' => 'text', 'text' => $text]], $type, $textLinkPreview, $userId);
     }
 
-    public function getPhotoUploadUrl(int $count = 1, ?string $albumId = null, ?string $userId = null): PhotoUpload
+    public function getPhotoUploadUrl(int $count = 1, ?string $albumId = null, ?string $userId = null, ?string $groupId = null): PhotoUpload
     {
         $parameters = $this->userTarget(self::GET_PHOTO_UPLOAD_URL, $userId);
         if ($count < 1 || ($albumId !== null && trim($albumId) === '')) {
@@ -206,6 +206,9 @@ final class RestClient
         $parameters['count'] = $count;
         if ($albumId !== null) {
             $parameters['aid'] = $albumId;
+        }
+        if ($groupId !== null) {
+            $parameters['gid'] = $groupId;
         }
 
         return $this->prepareUpload(self::GET_PHOTO_UPLOAD_URL, $parameters, $count);
@@ -404,7 +407,7 @@ final class RestClient
             ($parts['port'] ?? 443) !== 443 => 'uses a disallowed port',
             strpbrk($url, "\\ \t\r\n\0") !== false => 'contains a forbidden character',
             $host === '' => 'has no host',
-            $host !== 'iuup.okcdn.ru'
+            ! in_array($host, ['iuup.okcdn.ru', 'iugp.okcdn.ru'], true)
                 && preg_match('/\A(?:[a-z0-9-]+\.)*(?:ok\.ru|mycdn\.me|odnoklassniki\.ru)\z/i', $host) !== 1 => 'uses a disallowed host',
             default => null,
         };
