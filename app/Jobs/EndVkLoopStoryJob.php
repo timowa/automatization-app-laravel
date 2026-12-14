@@ -71,7 +71,7 @@ class EndVkLoopStoryJob implements ShouldQueue
             $taskDispatcher->dispatch($task->publication_id);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
             ]);
             Log::channel('job')->warning('Ошибка остановки loop-истории по офферу', ['task_id' => $this->taskId]);

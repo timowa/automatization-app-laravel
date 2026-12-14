@@ -140,7 +140,7 @@ class WishHappyBirthdayJob implements ShouldQueue
                     'agent_id' => $this->agentId,
                     'friend_user_id' => $this->friendUserId,
                 ]);
-                Log::channel('vk')->error($e->getMessage(), [
+                Log::channel('vk-messages')->error($e->getMessage(), [
                     'agent_id' => $this->agentId,
                     'friend_user_id' => $this->friendUserId,
                     'permanent' => true,
@@ -153,7 +153,7 @@ class WishHappyBirthdayJob implements ShouldQueue
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-messages')->error($e->getMessage(), [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);

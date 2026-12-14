@@ -1,0 +1,23 @@
+{
+    "check_tokens": "vk/tokens",
+    "ok": "ok/posts",
+    "ok-auth": "ok/auth",
+    "ok-planning": "ok/planning",
+    "ok-products": "ok/products",
+    "ok-reposts": "ok/reposts",
+    "ok-stories": "ok/stories",
+    "stats": "vk/stats",
+    "vk": "vk/posts",
+    "vk-api": "vk/api",
+    "vk-cards": "vk/cards",
+    "vk-comments": "vk/comments",
+    "vk-images": "vk/images",
+    "vk-likes": "vk/likes",
+    "vk-messages": "vk/messages",
+    "vk-notifications": "vk/notifications",
+    "vk-planning": "vk/planning",
+    "vk-products": "vk/products",
+    "vk-reposts": "vk/reposts",
+    "vk-stories": "vk/stories",
+    "vk-sync": "vk/sync"
+}

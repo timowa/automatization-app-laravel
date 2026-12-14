@@ -11,6 +11,7 @@ use App\Models\OkAccount;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use App\Services\Vk\WallPost\VkPostGenerator;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Psr\Http\Message\ResponseInterface;
@@ -18,7 +19,6 @@ use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 use Throwable;
 use Timowae\OkSdk\Exception\ApiException;
-use Timowae\OkSdk\PhotoUpload;
 use Timowae\OkSdk\RestClient;
 
 final class OkProfilePublisher
@@ -29,6 +29,7 @@ final class OkProfilePublisher
 
     public function __construct(
         private readonly AgentOkAuthorization $authorization,
+        private readonly OkGroupPhotoUploader $groupPhotos,
         private readonly VkPostContextFactory $contexts,
         private readonly ScenarioVkPostTemplateResolver $templates,
         private readonly VkPostGenerator $generator,
@@ -71,7 +72,7 @@ final class OkProfilePublisher
             \GuzzleHttp\Psr7\Utils::copyToStream($source, $writer);
             fflush($temporary);
             $context->image = stream_get_meta_data($temporary)['uri'];
-            $image = app(\App\Services\Vk\Stories\VkStoriesGenerator::class)->generate($context, $template);
+            $image = app(\App\Services\Vk\Stories\VkStoriesGenerator::class)->generate($context, $template, 'ok-stories');
         } finally {
             $source->close();
             if (is_resource($temporary)) {
@@ -187,31 +188,14 @@ final class OkProfilePublisher
                 return [];
             }
 
-            $upload = $group === null
-                ? $client->getPhotoUploadUrl(count($photos))
-                : $this->groupPhotoUpload($client, $group, count($photos));
-
-            return $client->uploadPhotos($upload, $photos);
+            return $group === null
+                ? $client->uploadPhotos($client->getPhotoUploadUrl(count($photos)), $photos)
+                : $this->groupPhotos->upload($client, $group, $photos);
         } finally {
             foreach ($photos as $photo) {
                 $photo->close();
             }
         }
-    }
-
-    private function groupPhotoUpload(RestClient $client, string $group, int $count): PhotoUpload
-    {
-        // SDK 1.0 exposes gid only through call(). uploadPhotos() validates the upload URL.
-        $response = $client->call('photosV2.getUploadUrl', ['gid' => $group, 'count' => $count]);
-        $url = $response->upload_url ?? null;
-        $ids = $response->photo_ids ?? null;
-        if (! is_string($url) || ! is_array($ids) || ! array_is_list($ids) || count($ids) !== $count
-            || array_any($ids, static fn (mixed $id): bool => ! is_string($id) || $id === '')
-            || count(array_unique($ids)) !== $count) {
-            throw new RuntimeException('Некорректный ответ ОК при подготовке фотографий товара.');
-        }
-
-        return new PhotoUpload($url, $ids, (array) $response);
     }
 
     private function downloadPhoto(string $url): StreamInterface
@@ -227,21 +211,27 @@ final class OkProfilePublisher
         }
 
         try {
-            $response = Http::connectTimeout(3)->timeout(7)->withOptions([
-                'allow_redirects' => false,
-                'on_headers' => static function (ResponseInterface $response): void {
-                    if ((int) $response->getHeaderLine('Content-Length') > self::MAX_PHOTO_BYTES) {
-                        throw new RuntimeException('Listing photo is too large.');
-                    }
-                },
-                'progress' => static function (float $total, float $downloaded): void {
-                    if (max($total, $downloaded) > self::MAX_PHOTO_BYTES) {
-                        throw new RuntimeException('Listing photo is too large.');
-                    }
-                },
-            ])->get($url);
+            $response = Http::connectTimeout(5)->timeout(10)
+                ->retry(
+                    [300, 900],
+                    when: static fn (?Throwable $error): bool => $error instanceof ConnectionException
+                        || ($error instanceof RequestException && in_array($error->response->status(), [408, 502, 503, 504], true)),
+                    throw: false,
+                )->withOptions([
+                    'allow_redirects' => false,
+                    'on_headers' => static function (ResponseInterface $response): void {
+                        if ((int) $response->getHeaderLine('Content-Length') > self::MAX_PHOTO_BYTES) {
+                            throw new RuntimeException('Listing photo is too large.');
+                        }
+                    },
+                    'progress' => static function (float $total, float $downloaded): void {
+                        if (max($total, $downloaded) > self::MAX_PHOTO_BYTES) {
+                            throw new RuntimeException('Listing photo is too large.');
+                        }
+                    },
+                ])->get($url);
         } catch (ConnectionException) {
-            throw new RuntimeException('Could not connect to the listing photo server.');
+            throw new RuntimeException('Не удалось подключиться к серверу фотографий после трёх попыток.');
         }
         $body = $response->toPsrResponse()->getBody();
         if (! $response->successful() || ! str_starts_with($response->header('Content-Type'), 'image/')

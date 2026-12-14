@@ -113,7 +113,7 @@ vk:process-friend-request-welcome
 - Проверяет флаг настройки и токен.
 - `VkApiService::getFriendRequests()`.
 - Upsert заявок в `agent_vk_friend_requests` (новые строки с `message_id = null`).
-- Логи: канал `job` (info/warning), детали ошибок VK — канал `vk`.
+- Логи: канал `job` (info/warning), детали ошибок VK — канал `vk-messages`.
 
 ### ProcessFriendRequestWelcomeJob
 
@@ -130,8 +130,8 @@ vk:process-friend-request-welcome
   - отправка прошла — в отчёте номер сообщения, `error = null`, `error_code = null`.
   - `messages.send` вернул `false` — `mapWelcomeReports` переносит в этот отчёт `error_code` и `error_msg` из `execute_errors` по порядку таких вызовов. `parseExecuteResponse` сохраняет `execute_errors`. `execute()` для репостов и товаров по-прежнему отдаёт только `response`.
   - `false` без пары в `execute_errors` — `message_id = null`, `error = null`. Это не успех.
-- Если `execute` не вернул массив той же длины, в `job` пишется предупреждение, текст — в канал `vk`. Пачка остаётся в очереди. Постоянный отказ по такому сбою ставится только когда в пачке одна заявка и текст ошибки известен.
-- По каждой заявке из успешного отчёта отдельная строка: успех с номером сообщения или неуспех. Текст отказа ВКонтакте — в канале `vk`.
+- Если `execute` не вернул массив той же длины, в `job` пишется предупреждение, текст — в канал `vk-messages`. Пачка остаётся в очереди. Постоянный отказ по такому сбою ставится только когда в пачке одна заявка и текст ошибки известен.
+- По каждой заявке из успешного отчёта отдельная строка: успех с номером сообщения или неуспех. Текст отказа ВКонтакте — в канале `vk-messages`.
 - Текст: `FriendRequestWelcomeText::resolveTemplate()`.
 - Attachment: `FriendRequestWelcomeText::photoAttachment(ownerId, mediaId)` при наличии визитки. В скрипт вложение попадает только если строка не пустая (`attachment.length > 0`).
 - Успех → атомарный `UPDATE … WHERE message_id IS NULL`.

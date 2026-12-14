@@ -153,7 +153,7 @@ class CreateVkProductJob implements ShouldQueue
                     if (! $this->hasMainPhoto($photoIds)) {
                         $failedGroups[] = $groupId;
                         $failureMessages[] = 'Нет главного фото товара';
-                        Log::channel('vk')->warning('Товар не создан: нет главного фото', [
+                        Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
                             'group_id' => $groupId,
                             'offer_id' => $offer->id,
                         ]);
@@ -174,7 +174,7 @@ class CreateVkProductJob implements ShouldQueue
                     if ($productId === null) {
                         $failedGroups[] = $groupId;
                         $failureMessages[] = 'ВКонтакте не вернул товар';
-                        Log::channel('vk')->warning('Не удалось создать товар в группе', [
+                        Log::channel($task->type->logChannel())->warning('Не удалось создать товар в группе', [
                             'group_id' => $groupId,
                             'offer_id' => $offer->id,
                         ]);
@@ -196,7 +196,7 @@ class CreateVkProductJob implements ShouldQueue
 
                     $failedGroups[] = $groupId;
                     $failureMessages[] = $th->getMessage();
-                    Log::channel('vk')->error('Ошибка создания товаров в группе '.$groupId, [
+                    Log::channel($task->type->logChannel())->error('Ошибка создания товаров в группе '.$groupId, [
                         'offer_id' => $offer->id,
                         'error' => $th->getMessage(),
                     ]);
@@ -233,7 +233,7 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -247,7 +247,7 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

@@ -41,7 +41,7 @@ final class StoreAgentWelcomeCardAction
         $absoluteThumb = Storage::disk('public')->path($thumbPath);
         $this->createThumb($absoluteOriginal, $absoluteThumb);
 
-        Log::channel('vk-images')->info('Локальные файлы визитки сохранены (временные)', [
+        Log::channel('vk-cards')->info('Локальные файлы визитки сохранены (временные)', [
             'agent_id' => $agent->id,
             'path' => $originalPath,
             'thumb_path' => $thumbPath,
@@ -108,7 +108,7 @@ final class StoreAgentWelcomeCardAction
                 }
             }
 
-            Log::channel('vk-images')->info('Визитка закреплена в постоянных файлах', [
+            Log::channel('vk-cards')->info('Визитка закреплена в постоянных файлах', [
                 'agent_id' => $agent->id,
                 'card_id' => $card->id,
                 'path' => $finalPath,

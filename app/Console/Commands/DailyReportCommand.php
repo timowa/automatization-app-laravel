@@ -29,7 +29,7 @@ class DailyReportCommand extends Command
             $vkApi->sendTechMessage($text);
             Log::channel('job')->info('Ежедневный отчёт отправлен');
         } catch (\Throwable $e) {
-            Log::channel('vk')->error($e->getMessage());
+            Log::channel('vk-notifications')->error($e->getMessage());
             Log::channel('job')->warning('Ошибка отправки ежедневного отчёта');
         }
 

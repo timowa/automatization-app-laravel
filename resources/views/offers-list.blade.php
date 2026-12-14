@@ -330,7 +330,7 @@
                                 <div class="offer-channel-results space-y-1 text-xs">
                                     @foreach ($row['channels'] as $channel)
                                         <div>
-                                            <span>{{ $channel['label'] }} · {{ $channel['status'] }}{{ $channel['reason'] ? ' · '.$channel['reason'] : '' }}</span>
+                                            <span>{{ $channel['label'] }} — {{ $channel['status'] }}</span>
                                             @if ($channel['retry_url'])
                                                 <form method="POST" action="{{ $channel['retry_url'] }}">
                                                     @csrf
@@ -573,7 +573,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const container = statusBox.querySelector('.offer-channel-results');
             container.replaceChildren(...data.channels.map((channel) => {
                 const row = document.createElement('div');
-                row.textContent = [channel.label, channel.status, channel.reason].filter(Boolean).join(' · ');
+                row.textContent = `${channel.label} — ${channel.status}`;
                 if (channel.retry_url) {
                     const form = document.createElement('form');
                     form.method = 'POST';

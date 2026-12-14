@@ -39,7 +39,7 @@ final class VkStoryPoster
                     throw $e;
                 }
 
-                Log::channel('vk')->warning('Публикация истории будет повторена', [
+                Log::channel('vk-stories')->warning('Публикация истории будет повторена', [
                     'attempt' => $attempt,
                     'error_code' => $e instanceof VKApiException ? $e->getErrorCode() : null,
                     'http_status' => VkApiErrorInspector::isHttp405($e) ? 405 : null,

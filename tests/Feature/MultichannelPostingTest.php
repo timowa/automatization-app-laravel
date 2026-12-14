@@ -25,6 +25,7 @@ use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
 use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Ok\OkGroupPhotoUploader;
 use App\Services\Posting\ChannelHandler;
 use App\Services\Posting\ChannelResultPresenter;
 use App\Services\Vk\FakeVkApiService;
@@ -116,7 +117,7 @@ function postingAgent(string $phone = '79953742476', bool $vk = true): Agent
     return ($vk ? $factory->has(VkUser::factory(), 'vkUser') : $factory)->create(['phone' => $phone]);
 }
 
-function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив', array $photos = []): Offer
+function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив', array $photos = [], string $city = 'Кызыл'): Offer
 {
     $test->withHeader('Authorization', 'Bearer '.config('app.api_key'))->postJson('/offer', ['offers' => [[
         'id' => 53226,
@@ -131,7 +132,7 @@ function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100'
         'price' => $price,
         'rooms' => 2,
         'totalArea' => '51.6',
-        'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
+        'location' => ['city' => $city, 'address' => 'ул. Калинина, 24'],
         'agent' => ['phone' => '+'.$agent->phone, 'name' => $agent->name],
         'photos' => $photos,
     ]]])->assertOk();
@@ -194,7 +195,7 @@ it('reports channels separately and retries only the channel that failed', funct
     $posts = collect($this->vk->calls)->where('method', 'wallPost')->count();
 
     $this->withSession(['is_admin' => true])->get("/offers/{$offer->id}/status")
-        ->assertOk()->assertJsonFragment(['channel' => 'test', 'state' => 'failed'])
+        ->assertOk()->assertJsonFragment(['channel' => 'test', 'state' => 'failed', 'status' => 'Не выполнено'])
         ->assertJsonFragment(['channel' => 'vk'])->assertDontSee('Secret error');
 
     $this->second->fail = false;
@@ -216,6 +217,9 @@ it('enforces global and personal permissions without interrupting the other chan
     config(['posting.channels.vk.enabled' => false]);
     $other = sendPostingOffer($this, $two, '217-102');
     expect($other->publication)->toBeNull()->and(postingState(postingRun($other, 'test')))->toBe('success');
+    $this->get('/offers?code=217-102')->assertOk()
+        ->assertSee('ВКонтакте — Не выполнено')
+        ->assertDontSee('Автопубликация выключена для канала');
     config(['posting.channels.vk.enabled' => true]);
     $this->artisan('posting:recover')->assertSuccessful();
     expect($other->refresh()->publication)->toBeNull();
@@ -566,6 +570,54 @@ it('publishes OK products despite a failed reshare and only retries the reshare'
         ->and($mock->count())->toBe(0);
 });
 
+it('retries temporary photo failures and uploads the product to the Abakan group before the post', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'fake']);
+    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 111]);
+    Queue::fake([CreateOkPostJob::class]);
+    $url = 'https://kyzyl.brokerplus.ru/images/listing.jpg';
+    $cdn = 'https://iugp.okcdn.ru/photos?test=123';
+    Http::preventStrayRequests();
+    Http::fake([
+        $url => Http::sequence()->pushFailedConnection()->pushStatus(503)->push('photo', 200, ['Content-Type' => 'image/jpeg']),
+        $cdn => Http::response(['photos' => ['one' => ['token' => 'uploaded']]]),
+    ]);
+    $mock = new MockHandler([
+        new Response(200, [], json_encode(['upload_url' => $cdn, 'photo_ids' => ['one']], JSON_THROW_ON_ERROR)),
+        new Response(200, [], '{"success":true,"product_id":"102"}'),
+    ]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+
+    $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8), photos: [['url' => $url]], city: 'Абакан');
+    $run = postingRun($offer, 'ok');
+    expect(postingResults($run))->toBe(['product-111' => '102'])
+        ->and($run->tasks->firstWhere('operation', 'reshare')->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and($run->tasks)->toHaveCount(4);
+    Http::assertSent(fn ($request) => $request->url() === $cdn && $request->hasFile('pic1') && ! $request->hasHeader('Authorization'));
+    Http::assertSequencesAreEmpty();
+    parse_str((string) $mock->getLastRequest()->getBody(), $params);
+    expect($params)->toMatchArray(['method' => 'market.add', 'gid' => '111'])
+        ->and($params['attachment'])->toContain('uploaded');
+});
+
+it('rejects unsafe group photo destinations before sending any files', function (string $url, string $exception): void {
+    Http::preventStrayRequests();
+    Http::fake();
+    $agent = postingAgent(vk: false);
+    $account = $agent->okAccount()->create(['access_token' => 'fake']);
+    $mock = new MockHandler([new Response(200, [], json_encode(['upload_url' => $url, 'photo_ids' => ['one']], JSON_THROW_ON_ERROR))]);
+    $client = (new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])))->publishingClient($account);
+    $photo = \GuzzleHttp\Psr7\Utils::streamFor('photo');
+    expect(fn () => (new OkGroupPhotoUploader)->upload($client, '111', [$photo]))->toThrow($exception);
+    Http::assertNothingSent();
+})->with([
+    ['http://iugp.okcdn.ru/photo', RuntimeException::class],
+    ['https://iugp.okcdn.ru:444/photo', RuntimeException::class],
+    ['https://user@iugp.okcdn.ru/photo', RuntimeException::class],
+    ['https://iugp.okcdn.ru.invalid/photo', InvalidArgumentException::class],
+]);
+
 it('uploads product photos for the target OK group separately from the profile', function (): void {
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
     $agent = postingAgent(vk: false);
@@ -696,6 +748,12 @@ it('runs independent actions after a failure and retries only unfinished tasks i
         'product-one' => PublicationTaskStatus::FAILED,
     ]);
     expect(collect($this->second->sent)->pluck(1)->all())->toBe(['profile', 'two']);
+    $this->withSession(['is_admin' => true])->get('/offers?code='.$offer->code)
+        ->assertOk()->assertSee('Тестовый канал — Выполнено с ошибками')
+        ->assertSee('ВКонтакте — Выполнено')->assertDontSee('channel.reason');
+    $this->getJson("/offers/{$offer->id}/status")->assertOk()
+        ->assertJsonFragment(['channel' => 'test', 'status' => 'Выполнено с ошибками', 'state' => 'failed'])
+        ->assertJsonFragment(['error' => 'Не удалось отправить публикацию']);
     $vkPosts = collect($this->vk->calls)->where('method', 'wallPost')->count();
     $this->second->failedDestination = null;
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'test']))->assertRedirect();

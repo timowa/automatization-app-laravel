@@ -33,7 +33,7 @@ class TaskDispatcher
                 });
             } catch (Throwable $e) {
                 Log::channel('job')->warning('Постановка задачи в очередь отложена', ['task_id' => $task->id]);
-                Log::channel('posting')->error('Не удалось поставить задачу ВКонтакте в очередь', [
+                Log::channel(PublicationTaskType::tryFrom($task->type)?->logChannel() ?? 'posting')->error('Не удалось поставить задачу в очередь', [
                     'task_id' => $task->id,
                     'error_type' => $e::class,
                 ]);

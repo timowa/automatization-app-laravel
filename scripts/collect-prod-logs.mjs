@@ -1,3 +1,4 @@
+import { socialLogChannels } from './social-log-channels.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,12 +9,8 @@ const snapshotDir = path.join(root, 'storage', 'app', 'prod-log-snapshot');
 
 export const CHANNELS = [
   ['job', 'job-{date}.log'],
-  ['vk', 'vk/posts/error-{date}.log'],
-  ['vk-reposts', 'vk/reposts/error-{date}.log'],
-  ['vk-sync', 'vk/sync/error-{date}.log'],
-  ['vk-images', 'vk/images/error-{date}.log'],
-  ['check_tokens', 'vk/tokens/error-{date}.log'],
-  ['stats', 'vk/stats/error-{date}.log'],
+  ...socialLogChannels,
+  ['posting', 'posting/error-{date}.log'],
   ['llm', 'llm/error-{date}.log'],
 ];
 

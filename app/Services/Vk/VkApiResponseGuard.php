@@ -178,7 +178,7 @@ final class VkApiResponseGuard
      */
     private function log(string $message, array $context): void
     {
-        Log::channel('vk')->error($message, $context);
+        Log::channel('vk-api')->error($message, $context);
     }
 
     private function redactBody(string $body): string

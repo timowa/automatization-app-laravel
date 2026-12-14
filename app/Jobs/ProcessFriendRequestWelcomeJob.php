@@ -225,7 +225,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             'agent_id' => $requests[0]->agent_id,
             'friend_request_ids' => $ids,
         ]);
-        Log::channel('vk')->error($e->getMessage(), [
+        Log::channel('vk-messages')->error($e->getMessage(), [
             'agent_id' => $requests[0]->agent_id,
             'friend_request_ids' => $ids,
             'context' => 'friend_request_welcome',
@@ -364,7 +364,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,
         ]);
-        Log::channel('vk')->error('ВКонтакте не вернул номер сообщения', [
+        Log::channel('vk-messages')->error('ВКонтакте не вернул номер сообщения', [
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,
@@ -393,7 +393,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
             ]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-messages')->error($e->getMessage(), [
                 'friend_request_id' => $request->id,
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
@@ -415,7 +415,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,
         ]);
-        Log::channel('vk')->error($e->getMessage(), [
+        Log::channel('vk-messages')->error($e->getMessage(), [
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,

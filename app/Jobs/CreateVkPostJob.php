@@ -115,14 +115,14 @@ class CreateVkPostJob implements ShouldQueue
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel('job')->warning('Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
-            Log::channel('vk')->warning($e->getMessage());
+            Log::channel($task->type->logChannel())->warning($e->getMessage());
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -136,7 +136,7 @@ class CreateVkPostJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

@@ -24,7 +24,7 @@ class VkStoriesGenerator
 
     private const IMAGE_DOWNLOAD_TIMEOUT_SECONDS = 15;
 
-    public function generate(VkStoriesContext $context, VkStoriesTemplateInterface $template): string
+    public function generate(VkStoriesContext $context, VkStoriesTemplateInterface $template, string $logChannel = 'vk-stories'): string
     {
         $imagePath = null;
 
@@ -44,7 +44,7 @@ class VkStoriesGenerator
 
             $imagePath = $this->downloadImageToTemp($url);
 
-            $imagePath = (new ImageWatermarker)->apply($imagePath);
+            $imagePath = (new ImageWatermarker)->apply($imagePath, $logChannel);
 
             $lines = explode("\n", $template->getDetails($context));
             $price = $template->getPrice($context);
@@ -98,7 +98,7 @@ class VkStoriesGenerator
                 throw new StoryPublicationSkippedException($message, previous: $e);
             }
 
-            Log::channel('vk')->error('Ошибка генерации изображения истории: '.$e->getMessage());
+            Log::channel($logChannel)->error('Ошибка генерации изображения истории: '.$e->getMessage());
             throw $e;
         } finally {
             $this->deleteTemporaryImage($imagePath);

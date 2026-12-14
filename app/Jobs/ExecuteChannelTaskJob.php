@@ -94,7 +94,7 @@ class ExecuteChannelTaskJob implements ShouldQueue
             if ($error instanceof ApiException) {
                 $context += ['ok_error_code' => $error->okCode, 'ok_error_message' => $error->apiMessage, 'ok_error_field' => $error->errorField];
             }
-            Log::channel(config("posting.channels.{$publication->channel}.log_channel", 'posting'))->error('Ошибка отправки публикации', $context);
+            Log::channel($task->type->logChannel())->error('Ошибка отправки публикации', $context);
 
             return;
         }

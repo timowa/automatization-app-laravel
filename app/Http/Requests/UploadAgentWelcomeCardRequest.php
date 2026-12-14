@@ -40,7 +40,7 @@ class UploadAgentWelcomeCardRequest extends FormRequest
     {
         $file = $this->file('card');
 
-        Log::channel('vk-images')->warning('Валидация визитки не пройдена', [
+        Log::channel('vk-cards')->warning('Валидация визитки не пройдена', [
             'agent_id' => $this->route('id'),
             'errors' => $validator->errors()->toArray(),
             'has_file' => $this->hasFile('card'),

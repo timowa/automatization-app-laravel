@@ -7,23 +7,22 @@ namespace App\Services\Posting;
 use App\Enums\PublicationTaskStatus;
 use App\Models\Offer;
 use App\Models\Publication;
-use App\Services\PublicationTaskErrorPresenter;
 
 final class ChannelResultPresenter
 {
-    public function __construct(private ChannelRegistry $channels, private PublicationTaskErrorPresenter $errors) {}
+    public function __construct(private ChannelRegistry $channels) {}
 
     public function present(Offer $offer): array
     {
         return $offer->publications->map(function (Publication $publication): array {
             $state = $publication->state;
+            $partial = false;
             $reason = $publication->reason;
             if ($state === 'tasks') {
                 $tasks = $publication->tasks;
-                $failed = $tasks->where('status', PublicationTaskStatus::FAILED);
-                if ($failed->isNotEmpty()) {
+                if ($tasks->contains('status', PublicationTaskStatus::FAILED)) {
                     $state = 'failed';
-                    $reason = $failed->map(fn ($task) => $task->type->label().' — '.$this->errors->present($task->error))->implode(', ');
+                    $partial = $tasks->contains('status', PublicationTaskStatus::SUCCESS);
                 } elseif ($tasks->isEmpty()) {
                     $state = 'failed';
                     $reason = 'Задачи публикации не найдены';
@@ -36,9 +35,10 @@ final class ChannelResultPresenter
                 'channel' => $publication->channel,
                 'label' => $this->channels->definitions()[$publication->channel]['label'] ?? $publication->channel,
                 'state' => $state,
-                'status' => match ($state) {
-                    'success' => 'Выполнено', 'skipped' => 'Пропущено',
-                    'failed', 'planning_failed' => 'Ошибка', default => 'В работе',
+                'status' => match (true) {
+                    $partial => 'Выполнено с ошибками',
+                    $state === 'success' => 'Выполнено',
+                    default => 'Не выполнено',
                 },
                 'reason' => $reason,
                 'retry_url' => in_array($state, ['planning_failed', 'failed'], true)
