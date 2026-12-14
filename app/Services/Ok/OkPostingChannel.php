@@ -18,6 +18,7 @@ use App\Scenarios\Rules\PriceDecreasedRule;
 use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\ChannelHandler;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -82,11 +83,12 @@ final class OkPostingChannel implements ChannelHandler
             $actions[] = ['id' => 'moment', 'operation' => 'moment', 'destination' => self::PROFILE, 'depends_on' => [self::POST]];
         }
         foreach ($this->groups($offer) as $group) {
+            $reshare = "reshare-$group";
             if ($cleanup === null) {
-                $actions[] = ['id' => "reshare-$group", 'operation' => 'reshare', 'destination' => $group, 'depends_on' => [self::POST]];
+                $actions[] = ['id' => $reshare, 'operation' => 'reshare', 'destination' => $group, 'depends_on' => [self::POST]];
             }
             if ($active && $priced) {
-                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group];
+                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group, 'depends_on' => [$reshare]];
             } elseif (! $active && $this->productId($offer, $group) !== null) {
                 $actions[] = ['id' => "close-$group", 'operation' => 'close', 'destination' => $group];
             }
@@ -111,6 +113,20 @@ final class OkPostingChannel implements ChannelHandler
         return $task?->operation === 'product' ? $task->external_id : null;
     }
 
+    private function hasSuccessfulReshare(Offer $offer, string $group, array $dependencies): bool
+    {
+        if (isset($dependencies["reshare-$group"])) {
+            return true;
+        }
+
+        // Products planned before the dependency was introduced have no parent on retry.
+        return DB::table('publication_tasks as task')
+            ->join('publications as publication', 'publication.id', '=', 'task.publication_id')
+            ->where('publication.offer_id', $offer->id)->where('publication.channel', 'ok')
+            ->where('task.operation', 'reshare')->where('task.destination', $group)
+            ->where('task.status', 'success')->exists();
+    }
+
     public function send(Offer $offer, string $operation, string $destination, array $dependencies, string $key, string $scenario): string
     {
         $account = $offer->agent?->okAccount;
@@ -124,6 +140,9 @@ final class OkPostingChannel implements ChannelHandler
         if ($operation !== self::POST) {
             if (! $this->supports($operation) || ! in_array($destination, $this->groups($offer), true)) {
                 throw new InvalidArgumentException('Unsupported OK group action or destination.');
+            }
+            if ($operation === 'product' && ! $this->hasSuccessfulReshare($offer, $destination, $dependencies)) {
+                throw new RuntimeException('Для размещения товара нужен успешный репост в эту группу.');
             }
             $id = $operation === 'reshare' ? $dependencies[self::POST] : $this->productId($offer, $destination);
 

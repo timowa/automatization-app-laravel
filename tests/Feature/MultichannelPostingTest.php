@@ -7,10 +7,13 @@ use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Enums\ScenarioType;
 use App\Events\OfferCreatedEvent;
+use App\Jobs\CreateOkMomentJob;
 use App\Jobs\CreateOkPostJob;
+use App\Jobs\CreateOkRepostJob;
 use App\Jobs\CreateVkLoopStoryJob;
 use App\Jobs\CreateVkPostJob;
 use App\Jobs\ExecuteChannelTaskJob;
+use App\Jobs\PublishOkProductJob;
 use App\Jobs\UploadVkImagesJob;
 use App\Listeners\ProcessOfferListener;
 use App\Logging\StructuredJsonFormatter;
@@ -22,6 +25,7 @@ use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
 use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Ok\OkPostingChannel;
 use App\Services\Posting\ChannelHandler;
 use App\Services\Posting\ChannelResultPresenter;
 use App\Services\Vk\FakeVkApiService;
@@ -113,7 +117,7 @@ function postingAgent(string $phone = '79953742476', bool $vk = true): Agent
     return ($vk ? $factory->has(VkUser::factory(), 'vkUser') : $factory)->create(['phone' => $phone]);
 }
 
-function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив'): Offer
+function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив', array $photos = []): Offer
 {
     $test->withHeader('Authorization', 'Bearer '.config('app.api_key'))->postJson('/offer', ['offers' => [[
         'id' => 53226,
@@ -130,7 +134,7 @@ function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100'
         'totalArea' => '51.6',
         'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
         'agent' => ['phone' => '+'.$agent->phone, 'name' => $agent->name],
-        'photos' => [],
+        'photos' => $photos,
     ]]])->assertOk();
 
     return Offer::latest('id')->firstOrFail();
@@ -501,19 +505,92 @@ it('plans OK group tasks only for the next eligible publication after adding a g
         ->and($duplicate->publications()->exists())->toBeFalse()
         ->and($original->tasks()->pluck('action_key')->all())->toBe(['post']);
 
-    Queue::fake([CreateOkPostJob::class, \App\Jobs\PublishOkProductJob::class, \App\Jobs\CreateOkRepostJob::class]);
+    Queue::fake([CreateOkPostJob::class, PublishOkProductJob::class, CreateOkRepostJob::class]);
     $next = postingRun(sendPostingOffer($this, $agent, $code, 685000), 'ok');
     $tasks = $next->tasks->keyBy('action_key');
     expect($tasks)->toHaveCount(3)
         ->and($tasks["reshare-$group"]->dependent_task_id)->toBe($tasks['post']->id)
         ->and($tasks["reshare-$group"]->status)->toBe(PublicationTaskStatus::WAITING)
-        ->and($tasks["product-$group"]->dependent_task_id)->toBeNull()
-        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::QUEUED);
-    Queue::assertNotPushed(\App\Jobs\CreateOkRepostJob::class);
-    Queue::assertPushed(\App\Jobs\PublishOkProductJob::class, 1);
+        ->and($tasks["product-$group"]->dependent_task_id)->toBe($tasks["reshare-$group"]->id)
+        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::WAITING);
+    Queue::assertNotPushed(CreateOkRepostJob::class);
+    Queue::assertNotPushed(PublishOkProductJob::class);
     $mock->append(new Response(200, [], '"102"'));
     $this->app->call([new CreateOkPostJob($tasks['post']->id), 'handle']);
-    Queue::assertPushed(\App\Jobs\CreateOkRepostJob::class, 1);
+    Queue::assertPushed(CreateOkRepostJob::class, 1);
+    Queue::assertNotPushed(PublishOkProductJob::class);
+    $mock->append(new Response(200, [], '"103"'));
+    $this->app->call([new CreateOkRepostJob($tasks["reshare-$group"]->id), 'handle']);
+    Queue::assertPushed(PublishOkProductJob::class, 1);
+});
+
+it('waits for a successful OK reshare per group and releases the product on retry', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'fake']);
+    foreach ([111, 222] as $group) {
+        ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => $group, 'city' => 2]);
+    }
+    $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
+        '"100"', '{"error_code":100,"error_msg":"Rejected reshare"}',
+        '"200"', '{"success":true,"product_id":"201"}',
+        '"300"', '{"success":true,"product_id":"301"}',
+    ]));
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+    $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8));
+    $run = postingRun($offer, 'ok');
+    $tasks = $run->tasks->keyBy('action_key');
+    expect($tasks['reshare-111']->status)->toBe(PublicationTaskStatus::FAILED)
+        ->and($tasks['product-111']->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and(postingResults($run))->toBe(['post' => '100', 'reshare-222' => '200', 'product-222' => '201']);
+
+    // Legacy jobs without a parent cannot use another group's successful reshare.
+    expect(fn () => app(OkPostingChannel::class)->send($offer, 'product', '111', [], 'legacy', 'sale'))
+        ->toThrow(RuntimeException::class, 'Для размещения товара нужен успешный репост в эту группу.');
+
+    $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
+    expect(postingState($run))->toBe('success')
+        ->and($tasks['product-111']->refresh()->external_id)->toBe('301')
+        ->and($mock->count())->toBe(0);
+});
+
+it('uploads product photos for the target OK group separately from the profile', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'fake']);
+    $group = '70000062823345';
+    ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => $group, 'city' => 2]);
+    $url = 'https://kyzyl.brokerplus.ru/images/listing.jpg';
+    Http::fake([$url => static fn () => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
+    Queue::fake([CreateOkMomentJob::class]);
+    $upload = '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["one"]}';
+    $requests = [];
+    $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
+        $upload, '{"photos":{"one":{"token":"profile-photo"}}}', '"100"', '"101"',
+        $upload, '{"photos":{"one":{"token":"group-photo"}}}', '{"error_code":100,"error_msg":"Rejected product"}',
+        $upload, '{"photos":{"one":{"token":"retry-photo"}}}', '{"success":true,"product_id":"102"}',
+    ]));
+    $stack = HandlerStack::create($mock);
+    $stack->push(Middleware::history($requests));
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => $stack])));
+    $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8), photos: [['url' => $url, 'type' => 'интерьер']]);
+    $run = postingRun($offer, 'ok');
+    $product = $run->tasks()->where('operation', 'product')->firstOrFail();
+    expect($product->status)->toBe(PublicationTaskStatus::FAILED);
+    // Simulate retrying a product planned before the reshare dependency was added.
+    $product->update(['dependent_task_id' => null]);
+    $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
+    expect($product->refresh()->external_id)->toBe('102')->and($requests)->toHaveCount(10);
+    parse_str((string) $requests[0]['request']->getBody(), $profile);
+    expect($profile['method'])->toBe('photosV2.getUploadUrl')->and($profile)->not->toHaveKey('gid');
+    foreach ([4 => 'group-photo', 7 => 'retry-photo'] as $index => $photo) {
+        parse_str((string) $requests[$index]['request']->getBody(), $prepare);
+        parse_str((string) $requests[$index + 2]['request']->getBody(), $market);
+        $media = json_decode($market['attachment'], true, flags: JSON_THROW_ON_ERROR)['media'];
+        expect($prepare)->toMatchArray(['method' => 'photosV2.getUploadUrl', 'gid' => $group, 'count' => '1'])
+            ->and($market)->toMatchArray(['method' => 'market.add', 'gid' => $group])
+            ->and($media[2])->toBe(['type' => 'photo', 'list' => [['id' => $photo]]]);
+    }
 });
 
 it('reshares listings, updates a group product after a price drop and closes it on withdrawal', function (): void {

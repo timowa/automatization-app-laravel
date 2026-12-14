@@ -18,6 +18,7 @@ use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 use Throwable;
 use Timowae\OkSdk\Exception\ApiException;
+use Timowae\OkSdk\PhotoUpload;
 use Timowae\OkSdk\RestClient;
 
 final class OkProfilePublisher
@@ -107,7 +108,7 @@ final class OkProfilePublisher
             ['type' => 'text', 'text' => $offer->getAddressFromLocation()],
             ['type' => 'text', 'text' => $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($offer->deal() === \App\Enums\Deal::RENT_OUT ? ScenarioType::RENT : ScenarioType::SALE))],
         ];
-        $photos = $this->uploadPhotos($client, $offer);
+        $photos = $this->uploadPhotos($client, $offer, $group);
         if ($photos !== []) {
             $media[] = ['type' => 'photo', 'list' => array_map(static fn ($token) => ['id' => $token], $photos)];
         }
@@ -174,7 +175,7 @@ final class OkProfilePublisher
     }
 
     /** @return list<string> */
-    private function uploadPhotos(RestClient $client, Offer $offer): array
+    private function uploadPhotos(RestClient $client, Offer $offer, ?string $group = null): array
     {
         $photos = [];
         try {
@@ -182,12 +183,35 @@ final class OkProfilePublisher
                 $photos[] = $this->downloadPhoto($url);
             }
 
-            return $photos === [] ? [] : $client->uploadPhotos($client->getPhotoUploadUrl(count($photos)), $photos);
+            if ($photos === []) {
+                return [];
+            }
+
+            $upload = $group === null
+                ? $client->getPhotoUploadUrl(count($photos))
+                : $this->groupPhotoUpload($client, $group, count($photos));
+
+            return $client->uploadPhotos($upload, $photos);
         } finally {
             foreach ($photos as $photo) {
                 $photo->close();
             }
         }
+    }
+
+    private function groupPhotoUpload(RestClient $client, string $group, int $count): PhotoUpload
+    {
+        // SDK 1.0 exposes gid only through call(). uploadPhotos() validates the upload URL.
+        $response = $client->call('photosV2.getUploadUrl', ['gid' => $group, 'count' => $count]);
+        $url = $response->upload_url ?? null;
+        $ids = $response->photo_ids ?? null;
+        if (! is_string($url) || ! is_array($ids) || ! array_is_list($ids) || count($ids) !== $count
+            || array_any($ids, static fn (mixed $id): bool => ! is_string($id) || $id === '')
+            || count(array_unique($ids)) !== $count) {
+            throw new RuntimeException('Некорректный ответ ОК при подготовке фотографий товара.');
+        }
+
+        return new PhotoUpload($url, $ids, (array) $response);
     }
 
     private function downloadPhoto(string $url): StreamInterface
