@@ -25,7 +25,6 @@ use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
 use App\Services\Ok\AgentOkAuthorization;
-use App\Services\Ok\OkPostingChannel;
 use App\Services\Posting\ChannelHandler;
 use App\Services\Posting\ChannelResultPresenter;
 use App\Services\Vk\FakeVkApiService;
@@ -511,20 +510,37 @@ it('plans OK group tasks only for the next eligible publication after adding a g
     expect($tasks)->toHaveCount(3)
         ->and($tasks["reshare-$group"]->dependent_task_id)->toBe($tasks['post']->id)
         ->and($tasks["reshare-$group"]->status)->toBe(PublicationTaskStatus::WAITING)
-        ->and($tasks["product-$group"]->dependent_task_id)->toBe($tasks["reshare-$group"]->id)
-        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::WAITING);
+        ->and($tasks["product-$group"]->dependent_task_id)->toBeNull()
+        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::QUEUED);
     Queue::assertNotPushed(CreateOkRepostJob::class);
-    Queue::assertNotPushed(PublishOkProductJob::class);
+    Queue::assertPushed(PublishOkProductJob::class, 1);
     $mock->append(new Response(200, [], '"102"'));
     $this->app->call([new CreateOkPostJob($tasks['post']->id), 'handle']);
     Queue::assertPushed(CreateOkRepostJob::class, 1);
-    Queue::assertNotPushed(PublishOkProductJob::class);
     $mock->append(new Response(200, [], '"103"'));
     $this->app->call([new CreateOkRepostJob($tasks["reshare-$group"]->id), 'handle']);
     Queue::assertPushed(PublishOkProductJob::class, 1);
 });
 
-it('waits for a successful OK reshare per group and releases the product on retry', function (): void {
+it('publishes the OK product even when the profile post fails', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['access_token' => 'fake']);
+    ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => 111, 'city' => 2]);
+    $mock = new MockHandler([
+        new Response(200, [], '{"error_code":100,"error_msg":"Rejected post"}'),
+        new Response(200, [], '{"success":true,"product_id":"301"}'),
+    ]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+
+    $run = postingRun(sendPostingOffer($this, $agent, 'ok-'.Str::random(8)), 'ok');
+    $tasks = $run->tasks->keyBy('action_key');
+    expect($tasks['post']->status)->toBe(PublicationTaskStatus::FAILED)
+        ->and($tasks['reshare-111']->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and(postingResults($run))->toBe(['product-111' => '301']);
+});
+
+it('publishes OK products despite a failed reshare and only retries the reshare', function (): void {
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake']);
@@ -533,23 +549,19 @@ it('waits for a successful OK reshare per group and releases the product on retr
     }
     $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
         '"100"', '{"error_code":100,"error_msg":"Rejected reshare"}',
-        '"200"', '{"success":true,"product_id":"201"}',
-        '"300"', '{"success":true,"product_id":"301"}',
+        '{"success":true,"product_id":"301"}',
+        '"200"', '{"success":true,"product_id":"201"}', '"300"',
     ]));
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
     $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8));
     $run = postingRun($offer, 'ok');
     $tasks = $run->tasks->keyBy('action_key');
     expect($tasks['reshare-111']->status)->toBe(PublicationTaskStatus::FAILED)
-        ->and($tasks['product-111']->status)->toBe(PublicationTaskStatus::WAITING)
-        ->and(postingResults($run))->toBe(['post' => '100', 'reshare-222' => '200', 'product-222' => '201']);
-
-    // Legacy jobs without a parent cannot use another group's successful reshare.
-    expect(fn () => app(OkPostingChannel::class)->send($offer, 'product', '111', [], 'legacy', 'sale'))
-        ->toThrow(RuntimeException::class, 'Для размещения товара нужен успешный репост в эту группу.');
+        ->and(postingResults($run))->toBe(['post' => '100', 'product-111' => '301', 'reshare-222' => '200', 'product-222' => '201']);
 
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
     expect(postingState($run))->toBe('success')
+        ->and($tasks['reshare-111']->refresh()->external_id)->toBe('300')
         ->and($tasks['product-111']->refresh()->external_id)->toBe('301')
         ->and($mock->count())->toBe(0);
 });
@@ -577,8 +589,6 @@ it('uploads product photos for the target OK group separately from the profile',
     $run = postingRun($offer, 'ok');
     $product = $run->tasks()->where('operation', 'product')->firstOrFail();
     expect($product->status)->toBe(PublicationTaskStatus::FAILED);
-    // Simulate retrying a product planned before the reshare dependency was added.
-    $product->update(['dependent_task_id' => null]);
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
     expect($product->refresh()->external_id)->toBe('102')->and($requests)->toHaveCount(10);
     parse_str((string) $requests[0]['request']->getBody(), $profile);
@@ -616,7 +626,9 @@ it('reshares listings, updates a group product after a price drop and closes it 
     $sale = postingRun(sendPostingOffer($this, $agent, $code), 'ok');
     expect(postingResults($sale))->toBe(['post' => '101', 'reshare-12345' => '102', 'product-12345' => '103']);
     $price = postingRun(sendPostingOffer($this, $agent, $code, 600000), 'ok');
-    expect($price->scenario->value)->toBe('price_changed')->and(postingState($price))->toBe('success');
+    expect($price->scenario->value)->toBe('price_changed')
+        ->and($price->tasks->firstWhere('operation', 'product')->dependent_task_id)->toBeNull()
+        ->and(postingState($price))->toBe('success');
     $closed = postingRun(sendPostingOffer($this, $agent, $code, 600000, 'снято'), 'ok');
     expect(postingResults($closed))->toBe(['close-12345' => '103']);
     $methods = [];
