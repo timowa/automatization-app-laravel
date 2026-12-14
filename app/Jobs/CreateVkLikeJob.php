@@ -12,6 +12,7 @@ use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -43,6 +44,10 @@ class CreateVkLikeJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

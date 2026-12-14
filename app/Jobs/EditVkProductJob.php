@@ -13,6 +13,7 @@ use App\Models\PublicationTask;
 use App\Models\VkProduct;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
@@ -44,6 +45,10 @@ class EditVkProductJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

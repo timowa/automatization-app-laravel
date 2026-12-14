@@ -12,6 +12,7 @@ use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\StandardTextRenderer;
 use App\Services\Vk\Comment\CommentTextProvider;
 use App\Services\Vk\VkApiService;
@@ -45,6 +46,10 @@ class CreateVkCommentJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if ($task->status !== PublicationTaskStatus::QUEUED) {
+            return;
+        }
+
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

@@ -13,33 +13,71 @@
     <div class="max-w-xl mx-auto bg-white p-6 rounded shadow">
         <h2 class="text-xl font-bold mb-4">{{ $isCreate ? 'Добавить агента' : 'Агент ' . $agent->name }}</h2>
 
-        <form action="{{ $formAction }}" method="POST" class="ajaxForm">
+        <form id="agent-form" action="{{ $formAction }}" method="POST" class="ajaxForm">
             @csrf
             <div class="mb-4">
-                <label class="block text-sm font-medium mb-1">Телефон</label>
-                <input type="tel" name="phone" value="{{ $agent->phone }}" placeholder="+7 XXX XXX-XX-XX" class="w-full border rounded px-3 py-2">
+                <label for="agent-phone" class="block text-sm font-medium mb-1">Телефон</label>
+                <input type="tel" id="agent-phone" name="phone" value="{{ $agent->phone }}" placeholder="+7 XXX XXX-XX-XX" class="w-full border rounded px-3 py-2">
             </div>
 
             <div class="mb-4">
-                <label class="block text-sm font-medium mb-1">ФИО</label>
-                <input type="text" name="name" value="{{ $agent->name }}" class="w-full border rounded px-3 py-2">
+                <label for="agent-name" class="block text-sm font-medium mb-1">ФИО</label>
+                <input type="text" id="agent-name" name="name" value="{{ $agent->name }}" class="w-full border rounded px-3 py-2">
             </div>
 
-            @if ($vkUser && $vkUser->exists)
-                <div class="mb-4">
-                    <label class="block text-sm font-medium mb-1">VK профиль</label>
-                    <input type="text" value="{{ $vkUser->domain }} ({{ $vkUser->vk_user_id }})" readonly class="w-full border bg-gray-50 rounded px-3 py-2">
-                </div>
-            @endif
-
-            @if (!$isCreate)
-                <a href="/agents/{{ $agent->id }}/friends" class="block w-full text-center mb-4 py-2 bg-gray-200 rounded hover:bg-gray-300">Друзья</a>
-                <a href="/agents/change-token/{{ $agent->id }}" class="block w-full text-center mb-4 py-2 bg-gray-200 rounded hover:bg-gray-300">Обновить токен</a>
-                <button type="button" class="check-token-permissions block w-full text-center mb-4 py-2 bg-gray-200 rounded hover:bg-gray-300" data-url="/agents/token-permissions/{{ $agent->id }}" data-csrf="{{ csrf_token() }}">Получить права токена</button>
-            @endif
-
-            <button type="submit" class="w-full py-2 bg-blue-600 text-white rounded hover:bg-blue-700">{{ $submitLabel }}</button>
         </form>
+
+        @if (!$isCreate)
+            @if (session('posting_status'))
+                <p role="status" class="mt-4 text-sm text-green-700">{{ session('posting_status') }}</p>
+            @endif
+
+            <fieldset class="mt-5 min-w-0 space-y-3 rounded-lg border border-gray-300 px-4 pb-4">
+                <legend class="px-2">
+                    <img src="{{ asset('icons/vk.svg') }}" width="32" height="32" alt="ВКонтакте">
+                </legend>
+
+                @include('partials.agent-profile-id', ['profileId' => $vkUser->vk_user_id, 'connected' => $vkUser->exists])
+
+                @isset($postingChannels['vk'])
+                    @include('partials.agent-posting-toggle', ['channel' => 'vk', 'posting' => $postingChannels['vk']])
+                @endisset
+
+                <div class="flex flex-wrap gap-2">
+                    <a href="/agents/change-token/{{ $agent->id }}" class="rounded-md bg-[#0065d1] px-4 py-2 text-sm font-medium text-white hover:bg-[#0054af]">Обновить токен</a>
+                    <button type="button" class="check-token-permissions rounded-md border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-100 disabled:opacity-50" data-url="/agents/token-permissions/{{ $agent->id }}" data-csrf="{{ csrf_token() }}">Получить права токена</button>
+                </div>
+            </fieldset>
+
+            <fieldset class="mt-5 min-w-0 space-y-3 rounded-lg border border-gray-300 px-4 pb-4">
+                <legend class="px-2">
+                    <img src="{{ asset('icons/ok.svg') }}" width="32" height="32" alt="Одноклассники">
+                </legend>
+
+                @include('partials.agent-profile-id', ['profileId' => $okProfileId, 'connected' => $okConnected])
+
+                @isset($postingChannels['ok'])
+                    @include('partials.agent-posting-toggle', ['channel' => 'ok', 'posting' => $postingChannels['ok']])
+                @endisset
+
+                @if (session('ok_success'))
+                    <p role="status" class="text-sm text-green-700">{{ session('ok_success') }}</p>
+                @elseif (session('ok_error'))
+                    <p role="alert" class="text-sm text-red-700">{{ session('ok_error') }}</p>
+                @endif
+
+                @if ($okConfigured)
+                    <form action="{{ route('agents.ok.connect', $agent) }}" method="POST">
+                        @csrf
+                        <button type="submit" class="rounded-md bg-[#af4800] px-4 py-2 text-sm font-medium text-white hover:bg-[#943d00]">
+                            {{ $okConnected ? 'Обновить токен' : 'Подключить Одноклассники' }}
+                        </button>
+                    </form>
+                @else
+                    <p class="text-sm text-gray-600">Подключение к Одноклассникам не настроено.</p>
+                @endif
+            </fieldset>
+        @endif
 
         @if (!empty($statsByOffer))
             <hr class="my-6">
@@ -84,16 +122,22 @@
             </div>
         @endif
 
-        <a href="/agents" class="block text-center mt-4 text-gray-600 hover:underline">К списку агентов</a>
+        <section aria-label="Действия" class="mt-6 flex flex-wrap items-center gap-2 border-t pt-4 text-sm font-medium">
+            @if (!$isCreate)
+                <a href="/agents/{{ $agent->id }}/friends" class="rounded-md border border-gray-300 px-4 py-2 hover:bg-gray-100">Посмотреть друзей</a>
+            @endif
 
-        @if (!$isCreate)
-            <hr class="my-6">
-            <form id="delete-agent-form" action="/agents/delete/{{ $agent->id }}" method="POST" class="ajaxForm">
-                @csrf
-                <input type="hidden" name="password" value="">
-                <button type="button" class="w-full py-2 bg-red-600 text-white rounded hover:bg-red-700" onclick="deleteAgent('{{ addslashes($agent->name) }}', 'delete-agent-form')">Удалить агента</button>
-            </form>
-        @endif
+            <a href="/agents" class="rounded-md border border-gray-300 px-4 py-2 hover:bg-gray-100">К списку агентов</a>
+
+            @if (!$isCreate)
+                <form id="delete-agent-form" action="/agents/delete/{{ $agent->id }}" method="POST" class="ajaxForm">
+                    @csrf
+                    <input type="hidden" name="password" value="">
+                    <button type="button" class="rounded-md border border-red-300 px-4 py-2 text-red-700 hover:bg-red-50" data-delete-agent="{{ $agent->name }}">Удалить агента</button>
+                </form>
+            @endif
+        </section>
+        <button type="submit" form="agent-form" class="mt-4 w-full rounded bg-blue-600 py-2 text-white hover:bg-blue-700">{{ $submitLabel }}</button>
     </div>
 @endsection
 
@@ -128,6 +172,31 @@
                     const formatted = formatPhone(input.value);
                     if (input.value !== formatted) {
                         input.value = formatted;
+                    }
+                });
+            });
+
+            document.querySelector('[data-delete-agent]')?.addEventListener('click', function () {
+                deleteAgent(this.dataset.deleteAgent, this.form.id);
+            });
+
+            document.querySelectorAll('[data-copy-profile-id]').forEach(function (button) {
+                button.addEventListener('click', async function () {
+                    const status = button.nextElementSibling;
+                    status.textContent = '';
+
+                    try {
+                        await navigator.clipboard.writeText(button.dataset.copyProfileId);
+                        status.textContent = 'Скопировано';
+                    } catch {
+                        const range = document.createRange();
+                        range.selectNodeContents(button);
+                        const selection = window.getSelection();
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        status.textContent = document.execCommand('copy')
+                            ? 'Скопировано'
+                            : 'Скопируйте выделенный ID вручную';
                     }
                 });
             });

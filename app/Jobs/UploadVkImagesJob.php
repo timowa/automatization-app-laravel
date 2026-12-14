@@ -14,6 +14,7 @@ use App\Models\OfferImage;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
@@ -54,6 +55,10 @@ class UploadVkImagesJob implements ShouldQueue
         $task = PublicationTask::findOrFail($this->taskId);
 
         if (! $this->shouldHandleTask($task)) {
+            return;
+        }
+
+        if (! app(PostingTaskGate::class)->check($task)) {
             return;
         }
 

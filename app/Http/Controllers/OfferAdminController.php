@@ -12,6 +12,7 @@ use App\Enums\PublicationTaskStatus;
 use App\Models\Agent;
 use App\Models\Offer;
 use App\Services\OfferHealthStatusResolver;
+use App\Services\Posting\ChannelResultPresenter;
 use App\Services\PublicationTaskErrorPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,7 +49,7 @@ class OfferAdminController extends Controller
         'created_at' => 'offers.created_at',
     ];
 
-    public function index(Request $request, OfferHealthStatusResolver $healthResolver): View
+    public function index(Request $request, OfferHealthStatusResolver $healthResolver, ChannelResultPresenter $channels): View
     {
         $sort = (string) $request->input('sort', 'created_at');
         $dir = strtolower((string) $request->input('dir', 'desc')) === 'asc' ? 'asc' : 'desc';
@@ -66,8 +67,8 @@ class OfferAdminController extends Controller
         $query = Offer::query()
             ->select('offers.*')
             ->leftJoin('agents', 'agents.id', '=', 'offers.agent_id')
-            ->leftJoin('publications', 'publications.offer_id', '=', 'offers.id')
-            ->with(['agent', 'publication.tasks']);
+            ->leftJoin('publications', fn ($join) => $join->on('publications.offer_id', '=', 'offers.id')->where('publications.channel', 'vk'))
+            ->with(['agent', 'publication.tasks', 'publications.tasks']);
 
         if ($request->filled('agent_id')) {
             $query->where('offers.agent_id', (int) $request->input('agent_id'));
@@ -96,12 +97,13 @@ class OfferAdminController extends Controller
 
         $offers = $query->paginate(50)->withQueryString();
 
-        $rows = $offers->getCollection()->map(function (Offer $offer) use ($healthResolver): array {
+        $rows = $offers->getCollection()->map(function (Offer $offer) use ($healthResolver, $channels): array {
             $health = $healthResolver->resolve($offer);
 
             return [
                 'offer' => $offer,
                 'health' => $health,
+                'channels' => $channels->present($offer),
                 'scenario' => $offer->publication?->scenario?->label() ?? '',
             ];
         });
@@ -140,32 +142,40 @@ class OfferAdminController extends Controller
         ]);
     }
 
-    public function tasks(Offer $offer, PublicationTaskErrorPresenter $errorPresenter): JsonResponse
-    {
-        $offer->load(['publication.tasks']);
+    public function tasks(
+        Offer $offer,
+        PublicationTaskErrorPresenter $errorPresenter,
+        ChannelResultPresenter $channels,
+    ): JsonResponse {
+        $offer->load(['publication.tasks', 'publications.tasks']);
 
-        return response()->json(['tasks' => $this->serializeTasks($offer, $errorPresenter)]);
+        return response()->json(['tasks' => $this->serializeTasks($offer, $errorPresenter, $channels->present($offer))]);
     }
 
     public function status(
         Offer $offer,
         OfferHealthStatusResolver $healthResolver,
+        ChannelResultPresenter $channels,
         PublicationTaskErrorPresenter $errorPresenter,
     ): JsonResponse {
-        $offer->load(['publication.tasks']);
+        $offer->load(['publication.tasks', 'publications.tasks']);
         $health = $healthResolver->resolve($offer);
+
+        $channelResults = $channels->present($offer);
 
         return response()->json([
             'status' => $health['status'],
             'tooltip' => $health['tooltip'],
+            'channels' => $channelResults,
             'can_retry' => $health['can_retry'],
-            'tasks' => $this->serializeTasks($offer, $errorPresenter),
+            'tasks' => $this->serializeTasks($offer, $errorPresenter, $channelResults),
         ]);
     }
 
     public function retry(
         Offer $offer,
         RetryOfferFailedTasksAction $action,
+        ChannelResultPresenter $channels,
         PublicationTaskErrorPresenter $errorPresenter,
     ): JsonResponse {
         try {
@@ -174,7 +184,8 @@ class OfferAdminController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        $offer->refresh()->load(['publication.tasks']);
+        $offer->refresh()->load(['publication.tasks', 'publications.tasks']);
+        $channelResults = $channels->present($offer);
 
         return response()->json([
             'success' => true,
@@ -182,16 +193,17 @@ class OfferAdminController extends Controller
             'tooltip' => $result['tooltip'],
             'can_retry' => $result['can_retry'],
             'retried' => $result['retried'],
-            'tasks' => $this->serializeTasks($offer, $errorPresenter),
+            'channels' => $channelResults,
+            'tasks' => $this->serializeTasks($offer, $errorPresenter, $channelResults),
         ]);
     }
 
     /**
-     * @return list<array{id: int, title: string, status: string, status_label: string, tooltip: string, error: ?string, finished_at: string}>
+     * @return list<array{id: ?int, channel: string, title: string, status: string, status_label: string, tooltip: string, error: ?string, finished_at: string}>
      */
-    private function serializeTasks(Offer $offer, PublicationTaskErrorPresenter $errorPresenter): array
+    private function serializeTasks(Offer $offer, PublicationTaskErrorPresenter $errorPresenter, array $channelResults): array
     {
-        return ($offer->publication?->tasks ?? collect())
+        $tasks = $offer->publications->flatMap(fn ($publication) => $publication->tasks)
             ->sortBy('id')
             ->values()
             ->map(function ($task) use ($errorPresenter): array {
@@ -204,15 +216,36 @@ class OfferAdminController extends Controller
 
                 return [
                     'id' => $task->id,
-                    'title' => $task->type->label(),
+                    'channel' => $task->publication->channel,
+                    'title' => $task->type->label().($task->destination && $task->destination !== 'profile' ? ' — '.$task->destination : ''),
                     'status' => $task->status->value,
                     'status_label' => $statusLabel,
                     'tooltip' => $tooltip,
-                    'error' => $task->error,
+                    'error' => $task->error === null ? null : $errorPresenter->present($task->error),
                     'finished_at' => formatUiDate($task->updated_at ?? $task->created_at),
                 ];
             })
             ->all();
+
+        foreach ($offer->publications as $publication) {
+            if ($publication->tasks->isNotEmpty()) {
+                continue;
+            }
+            $result = collect($channelResults)->firstWhere('channel', $publication->channel);
+            if ($result === null) {
+                continue;
+            }
+            $failed = in_array($result['state'], ['failed', 'planning_failed'], true);
+            $tasks[] = [
+                'id' => null, 'channel' => $publication->channel,
+                'title' => 'Подготовка публикации', 'status' => $result['state'],
+                'status_label' => $result['status'], 'tooltip' => $result['reason'] ?? $result['status'],
+                'error' => $failed ? $result['reason'] : null,
+                'finished_at' => formatUiDate($publication->updated_at),
+            ];
+        }
+
+        return $tasks;
     }
 
     private function taskStatusLabel(PublicationTaskStatus $status): string

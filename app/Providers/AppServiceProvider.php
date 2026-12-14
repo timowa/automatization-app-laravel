@@ -4,8 +4,11 @@ namespace App\Providers;
 
 use App\Logging\OperationContext;
 use App\Services\ChangelogService;
+use App\Services\Ok\AgentOkAuthorization;
+use GuzzleHttp\Client;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Psr\Http\Client\ClientInterface;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -15,6 +18,9 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(ChangelogService::class);
+        $this->app->when(AgentOkAuthorization::class)
+            ->needs(ClientInterface::class)
+            ->give(fn (): Client => new Client(['connect_timeout' => 5, 'timeout' => 10]));
         $this->app->singleton(OperationContext::class);
         $this->app->make(OperationContext::class)->registerJobBoundary();
     }

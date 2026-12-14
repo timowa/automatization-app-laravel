@@ -25,7 +25,16 @@ Log::channel(...) / report(исключение)
 
 **Файл:** `config/logging.php`
 
-Файловые каналы `single`, `daily`, `job`, `vk`, `vk-reposts`, `vk-sync`, `vk-images`, `check_tokens`, `stats`, `llm` пишут JSONL. Имена файлов и ротация по суткам не изменились. Сбой записи в файл не прерывает исходную ошибку.
+Файловые каналы приложения пишут JSONL. Имена файлов и ротация по суткам не изменились. Сбой записи в файл не прерывает исходную ошибку.
+
+Ошибки публикации распределяются по каналам. Пути указаны относительно `storage/logs/`.
+
+| Действие | Канал | Файл |
+| --- | --- | --- |
+| Подготовка и отправка публикаций ОК, включая фото, репосты, товары и повторы Моментов | `ok` | `ok/posts/error-YYYY-MM-DD.log` |
+| Подготовка публикаций ВК, постановка задач в очередь и восстановление обработки | `posting` | `posting/error-YYYY-MM-DD.log` |
+| Подключение аккаунта ОК | `ok-auth` | `ok/auth/error-YYYY-MM-DD.log` |
+| Создание, редактирование и архивация товара в ВК | `vk` | `vk/posts/error-YYYY-MM-DD.log` |
 
 Канал `vk-reposts` заменяет прежний `vkRepost`. Файл: `storage/logs/vk/reposts/error-YYYY-MM-DD.log`. Туда пишутся и частичный провал репоста в группу, и ошибка всего вызова. Пока таких записей не было, файла нет: успешный репост остаётся в канале `job`.
 
@@ -161,7 +170,7 @@ Log::channel(...) / report(исключение)
 
 Повторяются фильтры сборщика: `--level`, `--event`, `--request`, `--component`, `--channel`, `--limit`, `--known`. Просмотр ограничен 50000 строками.
 
-Каналы и пути на сервере: `job` → `job-YYYY-MM-DD.log`; `vk` → `vk/posts/error-YYYY-MM-DD.log`; `vk-reposts` → `vk/reposts/error-YYYY-MM-DD.log`; `vk-sync` → `vk/sync/error-YYYY-MM-DD.log`; `vk-images` → `vk/images/error-YYYY-MM-DD.log`; `check_tokens` → `vk/tokens/error-YYYY-MM-DD.log`; `stats` → `vk/stats/error-YYYY-MM-DD.log`; `llm` → `llm/error-YYYY-MM-DD.log`.
+Сборщик скачивает каналы `job`, `vk`, `vk-reposts`, `vk-sync`, `vk-images`, `check_tokens`, `stats` и `llm`. Точные пути заданы в [списке CHANNELS](../scripts/collect-prod-logs.mjs). Каналы `ok`, `ok-auth` и `posting` проверяйте на сервере по путям из [таблицы каналов](#каналы).
 
 Проверка без сети и без доступа: `node scripts/collect-prod-logs.mjs --self-test`.
 

@@ -36,7 +36,7 @@ class StandardTextRendererTest extends TestCase
 
         $this->assertSame('Анна', $context['agent_name']);
         $this->assertSame('Козлова', $context['agent_lastname']);
-        $this->assertSame('БрокерПлюс', $context['brokerplus']);
+        $this->assertSame('Брокер Плюс', $context['brokerplus']);
         $this->assertSame('Пётр', $context['friend_name']);
         $this->assertSame('Орлов', $context['friend_lastname']);
     }

@@ -54,6 +54,19 @@ services:
       timeout: 5s
       retries: 10
 
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:80"
+    environment:
+      PMA_HOST: mysql
+    networks:
+      - vk19-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+
 volumes:
   mysql-data:
   laravel-views:

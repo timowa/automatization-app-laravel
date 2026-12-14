@@ -39,6 +39,7 @@
 |---|---|
 | `WAITING` | waiting |
 | `PENDING` | pending |
+| `QUEUED` | queued |
 | `PROCESSING` | processing |
 | `SUCCESS` | success |
 | `FAILED` | failed |
@@ -51,7 +52,9 @@
 
 | Case | Value |
 |---|---|
+| `VK_UPLOAD_IMAGES` | vk_upload_images |
 | `VK_POST` | vk_post |
+| `VK_LIKE` | vk_like |
 | `VK_COMMENT` | vk_comment |
 | `VK_STORY` | vk_story |
 | `VK_LOOP_STORY` | vk_loop_story |
@@ -60,6 +63,14 @@
 | `VK_CREATE_PRODUCT` | vk_create_product |
 | `VK_EDIT_PRODUCT` | vk_edit_product |
 | `VK_ARCHIVE_PRODUCT` | vk_archive_product |
+| `OK_POST` | ok_post |
+| `OK_MOMENT` | ok_moment |
+| `OK_REPOST` | ok_repost |
+| `OK_PRODUCT` | ok_product |
+| `OK_CLOSE_PRODUCT` | ok_close_product |
+| `CHANNEL_ACTION` | channel_action |
+
+Каналы `vk` и `ok` заданы строковыми ключами в [config/posting.php](../config/posting.php). Их настройки и разрешения агентов читает `ChannelRegistry`.
 
 ### ScenarioType
 
@@ -119,7 +130,7 @@
 | `ABAKAN` | 1 | Абакан | abakan | Черногорск, Усть-Абакан |
 | `KYZYL` | 2 | Кызыл | kyzyl | Кызылский кожуун |
 
-> `acceptedGroupCities()`: абаканские офферы публикуются во все группы; кызыльские — только в кызыльские.
+> `acceptedGroupCities()` задаёт выбор групп ВК. Для Абакана подходят группы обоих городов, для Кызыла — только кызыльские.
 
 ## VK-перечисления
 

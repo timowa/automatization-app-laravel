@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\Services\Posting\ChannelRegistry;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -23,11 +24,13 @@ class UpdateAgentRequest extends FormRequest
         }
     }
 
-    public function rules(): array
+    public function rules(ChannelRegistry $channels): array
     {
         $agentId = $this->route('id');
 
         return [
+            'posting' => ['sometimes', 'array:'.implode(',', array_keys($channels->definitions()))],
+            'posting.*' => ['required', 'boolean'],
             'name' => ['required', 'string', 'min:5'],
             'phone' => [
                 'required',

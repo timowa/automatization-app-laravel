@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Enums\Deal;
+use App\Services\Posting\ChannelRegistry;
 use App\Exceptions\StoryPublicationSkippedException;
 use App\Exceptions\VkStoryNotSavedException;
 use App\Helpers\VkApiErrorInspector;
@@ -29,7 +30,7 @@ class PublishLoopStoriesCommand extends Command
 
     protected $description = 'Публикация активных loop-историй раз в 3 дня';
 
-    public function handle(VkApiService $vkApi): int
+    public function handle(VkApiService $vkApi, ChannelRegistry $channels): int
     {
         $threshold = Carbon::now()->subDays(3);
 
@@ -51,6 +52,16 @@ class PublishLoopStoriesCommand extends Command
             try {
                 $offer = $loopStory->offer;
                 if (! $offer) {
+                    continue;
+                }
+
+                if ($channels->disabledReason('vk', $offer->agent) !== null) {
+                    $loopStory->update(['is_active' => false]);
+                    Log::channel('job')->warning('Повторная публикация истории остановлена: автопубликация выключена', [
+                        'offer_id' => $offer->id,
+                        'loop_story_id' => $loopStory->id,
+                    ]);
+
                     continue;
                 }
 

@@ -99,6 +99,32 @@ return [
             ...$jsonTap('stats'),
         ],
 
+        'ok' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/posts/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok'),
+        ],
+
+        'ok-auth' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/ok/auth/error.log'),
+            'level' => 'warning',
+            'days' => 7,
+            'replace_placeholders' => true,
+            ...$jsonTap('ok-auth'),
+        ],
+
+        'posting' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/posting/error.log'),
+            'level' => 'warning',
+            'days' => 14,
+            ...$jsonTap('posting'),
+        ],
+
         'job' => [
             'driver' => 'daily',
             'path' => storage_path('logs/job.log'),

@@ -1,15 +1,16 @@
 # Техническая документация проекта vk19-app
 
-Документация по модулям проекта автоматизации публикации объектов недвижимости во ВКонтакте.
+Документация по модулям проекта автоматизации публикации объектов недвижимости во ВКонтакте и Одноклассниках.
 
 ## Структура документации
 
 | Файл | Модуль |
 |---|---|
 | [webhook-and-offer.md](webhook-and-offer.md) | Приём вебхука, парсинг, DTO, модель Offer, дедупликация |
-| [scenarios.md](scenarios.md) | Сценарии публикации: правила, резолвер, 10 сценариев |
+| [scenarios.md](scenarios.md) | Сценарии публикации: правила, правила выбора сценариев ВКонтакте |
 | [publications-and-tasks.md](publications-and-tasks.md) | Публикации, задачи, зависимости, жизненный цикл |
-| [jobs.md](jobs.md) | Jobs — асинхронное выполнение VK API задач |
+| [jobs.md](jobs.md) | Фоновые задачи ВКонтакте и Одноклассников |
+| [ok-posting.md](ok-posting.md) | Подключение Одноклассников, группы, посты, товары и Моменты |
 | [vk-api-service.md](vk-api-service.md) | VkApiService — обёртка над VK PHP SDK |
 | [vk-wallpost-templates.md](vk-wallpost-templates.md) | Шаблоны постов и генерация текста |
 | [vk-stories.md](vk-stories.md) | Шаблоны и генерация историй (баннеры) |
@@ -31,11 +32,11 @@ OfferParser → OfferData DTO → валидация дублей → Offer::cre
     ↓
 OfferCreatedEvent → ProcessOfferListener (async)
     ↓
-OfferChangesDetector → OfferChanged DTO
+PlanOfferChannels → OfferChangesDetector → OfferChanged DTO
     ↓
-ScenarioResolver → Scenario
+ScenarioResolver (ВК) / OkPostingChannel (ОК)
     ↓
-CreatePublicationAction → Publication + PublicationTask[]
+CreatePublicationAction → Publication + PublicationTask[] для каждого канала
     ↓
 TaskDispatcher → Job::dispatch() (независимые задачи)
     ↓

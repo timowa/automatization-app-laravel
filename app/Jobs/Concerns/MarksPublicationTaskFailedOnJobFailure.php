@@ -43,7 +43,7 @@ trait MarksPublicationTaskFailedOnJobFailure
         ]);
 
         if ($e !== null) {
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel(config('posting.channels.'.$task->publication->channel.'.log_channel', $task->publication->channel === 'vk' ? 'vk' : 'posting'))->error('Выполнение задачи прервано', [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

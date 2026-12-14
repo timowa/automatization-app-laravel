@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace App\Services\Vk\Stories;
 
 use App\Models\VkWallPost;
+use App\Models\Offer;
 
 class VkStoriesContextFactory
 {
     public function getContext(int $postId): VkStoriesContext
     {
         $post = VkWallPost::findOrFail($postId);
-        $offer = $post->offer;
+        return $this->forOffer($post->offer, $post->getFullId());
+    }
+
+    public function forOffer(Offer $offer, string $postId): VkStoriesContext
+    {
         $agent = $offer->agent;
 
         return new VkStoriesContext(
@@ -24,8 +29,8 @@ class VkStoriesContextFactory
             image: $offer->images->first()?->original_url ?? '',
             deal: $offer->deal() ?? \App\Enums\Deal::SALE,
             category: $offer->category() ?? \App\Enums\Category::APARTMENT,
-            postId: $post->getFullId(),
-            offerId: (int) $post->offer_id,
+            postId: $postId,
+            offerId: (int) $offer->id,
         );
     }
 }

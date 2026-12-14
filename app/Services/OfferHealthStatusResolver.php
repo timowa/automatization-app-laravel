@@ -18,24 +18,15 @@ final class OfferHealthStatusResolver
 
     public function __construct(
         private readonly PublicationTaskErrorPresenter $errorPresenter = new PublicationTaskErrorPresenter,
-    ) {
-    }
+    ) {}
 
     /**
      * @return array{status: string, tooltip: string, can_retry: bool}
      */
     public function resolve(Offer $offer): array
     {
-        $publication = $offer->relationLoaded('publication')
-            ? $offer->publication
-            : $offer->publication()->with('tasks')->first();
-
-        if ($publication !== null && ! $publication->relationLoaded('tasks')) {
-            $publication->load('tasks');
-        }
-
-        /** @var \Illuminate\Support\Collection<int, PublicationTask> $tasks */
-        $tasks = $publication?->tasks ?? collect();
+        $publications = $offer->publications;
+        $tasks = $publications->flatMap(fn ($publication) => $publication->tasks);
 
         $failedTasks = $tasks->filter(
             fn (PublicationTask $task): bool => $task->status === PublicationTaskStatus::FAILED
@@ -64,7 +55,13 @@ final class OfferHealthStatusResolver
             ];
         }
 
-        if ($publication === null || $tasks->isEmpty()) {
+        if ($offer->posting_pending || $publications->contains('state', 'planning')) {
+            return ['status' => self::STATUS_PROCESSING, 'tooltip' => 'Публикации ещё выполняются', 'can_retry' => $canRetry];
+        }
+        if ($publications->contains(fn ($publication) => in_array($publication->state, ['failed', 'planning_failed'], true))) {
+            return ['status' => self::STATUS_WARNING, 'tooltip' => 'На одной или нескольких площадках произошла ошибка', 'can_retry' => $canRetry];
+        }
+        if ($tasks->isEmpty()) {
             return [
                 'status' => self::STATUS_WARNING,
                 'tooltip' => 'Оффер записан, но задачи не были созданы',

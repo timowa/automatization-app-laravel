@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Logging\SensitiveDataRedactor;
+
 final class PublicationTaskErrorPresenter
 {
     public function present(?string $error): string
@@ -12,6 +14,7 @@ final class PublicationTaskErrorPresenter
             return 'неизвестная ошибка';
         }
 
+        $error = (new SensitiveDataRedactor)->redactString($error);
         $normalized = mb_strtolower($error);
 
         return match (true) {

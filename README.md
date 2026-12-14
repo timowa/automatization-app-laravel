@@ -7,6 +7,39 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Автопубликация недвижимости
+
+Приложение принимает данные об объектах через `POST /offer` и публикует объявления на страницах агентов во ВКонтакте и Одноклассниках. Фоновые задачи также публикуют материалы в группах, создают товары, истории ВКонтакте и Моменты Одноклассников.
+
+- [Техническая документация](docs/README.md)
+- [Подключение и настройка Одноклассников](docs/ok-posting.md)
+- [Обновление приложения и перенос задач](docs/publications-and-tasks.md#обновление-установленного-приложения)
+
+## SDK Одноклассников
+
+Приложение использует пакет [timowae/ok-php-sdk](https://packagist.org/packages/timowae/ok-php-sdk) из Packagist. В `composer.json` задан диапазон `^1.0`, а конкретную версию и ссылку на архив [GitHub](https://github.com/timowa/ok-php-sdk) фиксирует `composer.lock`. Установите зависимости и проверьте источник пакета из корня проекта.
+
+```bash
+composer install
+composer show timowae/ok-php-sdk
+```
+
+Для версии `v1.0.0` в выводе ожидаются источник `[git]` и архив `[zip]` с GitHub. Если видите `dev-master` и `[path]`, проверьте, что в развёрнутую ветку попали оба файла Composer с переходом на Packagist.
+
+## phpMyAdmin для локальной разработки
+
+Запустите `docker compose up -d phpmyadmin`. Docker Compose также запустит MySQL, если он ещё не запущен.
+
+Откройте [phpMyAdmin](http://127.0.0.1:8081) и войдите под пользователем MySQL из `docker-compose.yml` (`MYSQL_USER` и `MYSQL_PASSWORD`). Если пароль в существующей базе менялся, используйте действующий пароль.
+
+## phpMyAdmin на сервере
+
+phpMyAdmin открывается по прямому адресу `/phpmyadmin/` на HTTPS-домене админки. Если сессия админки закончилась, сначала откроется форма входа Laravel. Затем phpMyAdmin запросит логин и пароль MySQL. Используйте отдельного пользователя MySQL с нужными правами на базу.
+
+В серверном `.env` задайте `APP_URL` с адресом админки на HTTPS без завершающего слеша и `SESSION_SECURE_COOKIE=true`. Включите `include /etc/nginx/server-includes/*.locations.conf;` в блоке `server` Nginx, который обслуживает админку по HTTPS. В репозитории `default.conf` содержит HTTP-блок, который отклоняет доступ к phpMyAdmin. Если HTTPS завершается на другом прокси, настройте HTTPS до этого Nginx, чтобы проверка выполнялась на защищённом соединении.
+
+После обновления конфигурации пересоздайте контейнеры командой `docker compose -f docker-compose.prod.yml up -d phpmyadmin nginx`. Для проверки откройте адрес в приватном окне. Должна появиться форма Laravel, а после входа — форма MySQL. После выхода из Laravel обновление страницы phpMyAdmin должно снова отправить на вход в админку.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

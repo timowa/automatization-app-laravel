@@ -41,4 +41,11 @@ return [
         'model' => env('OLLAMA_MODEL', 'deepseek-v4-flash'),
     ],
 
+    'ok' => [
+        'app_id' => env('OK_APPLICATION_ID'),
+        'app_key' => env('OK_APPLICATION_KEY'),
+        'app_secret' => env('OK_APPLICATION_SECRET'),
+        'redirect_uri' => env('OK_REDIRECT_URI'),
+    ],
+
 ];
