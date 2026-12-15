@@ -32,7 +32,7 @@ class AgentOkAuthorization
 
     public function authorizationUrl(#[SensitiveParameter] string $state): string
     {
-        $permissions = ['VALUABLE_ACCESS', 'PHOTO_CONTENT'];
+        $permissions = ['VALUABLE_ACCESS', 'PHOTO_CONTENT', 'PUBLISH_TO_STREAM', 'LIKE', 'VIDEO_CONTENT'];
         if ($this->groups->hasGroups(PostingChannel::OK)) {
             $permissions[] = 'GROUP_CONTENT';
         }

@@ -87,10 +87,12 @@ it('filters groups by channel and city and only requests group access for OK gro
     $directory = app(ChannelGroupDirectory::class);
     $auth = app(AgentOkAuthorization::class);
     ChannelGroup::factory()->create(['channel' => 'vk', 'city' => 1, 'group_id' => 10]);
-    expect($auth->authorizationUrl('test'))->not->toContain('GROUP_CONTENT');
+    expect($auth->authorizationUrl('test'))
+        ->toContain('PUBLISH_TO_STREAM', 'LIKE', 'VIDEO_CONTENT')
+        ->not->toContain('GROUP_CONTENT');
     ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 11]);
     ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2, 'group_id' => 12]);
-    expect($auth->authorizationUrl('test'))->toContain('GROUP_CONTENT')
+    expect($auth->authorizationUrl('test'))->toContain('PUBLISH_TO_STREAM', 'LIKE', 'VIDEO_CONTENT', 'GROUP_CONTENT')
         ->and($directory->idsFor(PostingChannel::OK, City::ABAKAN))->toBe([11, 12])
         ->and($directory->idsFor(PostingChannel::OK, City::KYZYL))->toBe([12])
         ->and($directory->idsFor(PostingChannel::VK, City::ABAKAN))->toBe([10])
