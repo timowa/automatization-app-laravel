@@ -194,6 +194,7 @@
                 <tr>
                     <th class="px-4 py-2 text-left" data-col="phone">Телефон</th>
                     <th class="px-4 py-2 text-left" data-col="name">ФИО</th>
+                    <th class="px-4 py-2 text-left" data-col="channels">Каналы публикации</th>
                     <th class="px-4 py-2 text-left" data-col="friends">Количество друзей</th>
                     <th class="px-4 py-2 text-left" data-col="birthday">Поздравления</th>
                     <th class="px-4 py-2 text-left" data-col="welcome">Автоприветствие на заявку</th>
@@ -274,6 +275,18 @@
                             <a href="/agents/edit/{{ $agent->id }}" class="font-bold">{{ $agent->phone }}</a>
                         </td>
                         <td class="px-4 py-2">{{ $agent->name }}</td>
+                        <td class="px-4 py-2" data-order="{{ array_sum(array_column($postingChannelsByAgent[$agent->id], 'active')) }}">
+                            <span class="inline-flex items-center gap-2">
+                                @foreach ($postingChannelsByAgent[$agent->id] as $channel => $status)
+                                    @php
+                                        $label = $status['label'].($status['active'] ? ' — активен' : ' — неактивен');
+                                    @endphp
+                                    <img src="{{ asset('icons/'.$channel.'.svg') }}" width="24" height="24"
+                                         alt="{{ $label }}" title="{{ $label }}"
+                                         @class(['grayscale opacity-60' => ! $status['active']])>
+                                @endforeach
+                            </span>
+                        </td>
                         @php
                             $friendsCount = (int) ($friendCounts[$agent->id] ?? 0);
                             $friendsUrl = '/agents/'.$agent->id.'/friends';

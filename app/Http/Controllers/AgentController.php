@@ -30,10 +30,27 @@ use Illuminate\Support\Facades\Log;
 
 class AgentController extends Controller
 {
-    public function list()
+    public function list(ChannelRegistry $channels)
     {
-        $agents = Agent::all();
+        $agents = Agent::query()->withExists('okAccount')->get();
         $vkUsers = VkUser::all()->keyBy(fn (VkUser $u) => $u->getAgentId());
+        $channelDefinitions = $channels->definitions();
+        $permissions = DB::table('agent_posting_channels')->get(['agent_id', 'channel', 'enabled'])
+            ->groupBy('agent_id')
+            ->map(fn ($rows) => $rows->pluck('enabled', 'channel'));
+
+        $postingChannelsByAgent = [];
+        foreach ($agents as $agent) {
+            $connected = ['vk' => $vkUsers->has($agent->id), 'ok' => $agent->ok_account_exists];
+            foreach ($connected as $channel => $isConnected) {
+                $definition = $channelDefinitions[$channel];
+                $allowed = $permissions[$agent->id][$channel] ?? $definition['default'];
+                $postingChannelsByAgent[$agent->id][$channel] = [
+                    'label' => $definition['label'],
+                    'active' => $isConnected && $definition['enabled'] && $allowed,
+                ];
+            }
+        }
 
         // Суммарная статистика за 7 дней по каждому агенту (один запрос с GROUP BY agent_id)
         $stats = DB::table('vk_post_stats')
@@ -78,7 +95,7 @@ class AgentController extends Controller
             ];
         });
 
-        return view('agents-list', compact('agents', 'vkUsers', 'stats', 'settings', 'birthdayTextsByAgent', 'friendCounts'));
+        return view('agents-list', compact('agents', 'vkUsers', 'stats', 'settings', 'birthdayTextsByAgent', 'friendCounts', 'postingChannelsByAgent'));
     }
 
     public function friends(Request $request, int $id, ListAgentVkFriendsAction $listFriends)

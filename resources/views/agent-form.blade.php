@@ -60,9 +60,7 @@
                     @include('partials.agent-posting-toggle', ['channel' => 'ok', 'posting' => $postingChannels['ok']])
                 @endisset
 
-                @if (session('ok_success'))
-                    <p role="status" class="text-sm text-green-700">{{ session('ok_success') }}</p>
-                @elseif (session('ok_error'))
+                @if (session('ok_error'))
                     <p role="alert" class="text-sm text-red-700">{{ session('ok_error') }}</p>
                 @endif
 

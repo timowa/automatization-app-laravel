@@ -85,8 +85,7 @@ class AgentOkController extends Controller
             return $this->connectionError($agentId, 'Не удалось подключить Одноклассники. Попробуйте ещё раз.');
         }
 
-        return redirect()->route('agents.edit', $agentId)
-            ->with('ok_success', 'Одноклассники подключены.');
+        return redirect()->away('https://ok.ru/game/'.rawurlencode((string) config('services.ok.app_id')));
     }
 
     private function connectionError(int $agentId, string $message): RedirectResponse
