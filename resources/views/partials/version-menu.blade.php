@@ -39,6 +39,9 @@
                                 <span class="text-xs text-gray-400 shrink-0">{{ $release['date'] }}</span>
                             @endif
                         </div>
+                        @if ($release['title'] !== '')
+                            <p class="mt-1 text-sm font-medium text-gray-800">{{ $release['title'] }}</p>
+                        @endif
                         <ul class="mt-1 space-y-0.5">
                             @foreach (array_slice($release['changes'], 0, 3) as $change)
                                 <li class="text-xs text-gray-600 leading-snug">• {{ $change }}</li>

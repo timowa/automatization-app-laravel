@@ -55,11 +55,15 @@ class NotifyChangelogCommand extends Command
     }
 
     /**
-     * @param  array{version: string, date: string, changes: list<string>}  $release
+     * @param  array{version: string, title: string, date: string, changes: list<string>}  $release
      */
     private function buildMessage(array $release): string
     {
         $header = 'Обновление v'.$release['version'];
+
+        if ($release['title'] !== '') {
+            $header .= ' — '.$release['title'];
+        }
 
         if ($release['date'] !== '') {
             $header .= ' ('.$release['date'].')';

@@ -16,7 +16,7 @@
             @forelse ($releases as $release)
                 <li class="border-l-4 border-blue-500 pl-4">
                     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                        <h2 class="text-lg font-semibold">v{{ $release['version'] }}</h2>
+                        <h2 class="text-lg font-semibold">v{{ $release['version'] }}@if ($release['title'] !== '') — {{ $release['title'] }}@endif</h2>
                         @if (!empty($release['date']))
                             <span class="text-sm text-gray-400">{{ $release['date'] }}</span>
                         @endif

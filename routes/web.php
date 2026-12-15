@@ -3,6 +3,7 @@
 use App\Http\Controllers\AgentController;
 use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\ChangelogController;
 use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\MiscController;

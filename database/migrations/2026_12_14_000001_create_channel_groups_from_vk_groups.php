@@ -11,6 +11,14 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('channel_groups') && ! Schema::hasTable('vk_groups')) {
+            Schema::table('channel_groups', function (Blueprint $table): void {
+                $table->unique(['channel', 'group_id']);
+            });
+
+            return;
+        }
+
         if (DB::table('vk_groups')->select('group_id')->groupBy('group_id')->havingRaw('COUNT(*) > 1')->exists()) {
             throw new RuntimeException('Проверьте повторяющиеся ID групп в vk_groups перед переносом.');
         }
@@ -28,6 +36,14 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (DB::table('migrations')->where('migration', '2026_12_11_000003_rename_vk_groups_to_channel_groups')->exists()) {
+            Schema::table('channel_groups', function (Blueprint $table): void {
+                $table->dropUnique(['channel', 'group_id']);
+            });
+
+            return;
+        }
+
         if (DB::table('channel_groups')->where('channel', '!=', 'vk')->exists()) {
             throw new RuntimeException('Откат остановлен, чтобы сохранить группы других площадок.');
         }

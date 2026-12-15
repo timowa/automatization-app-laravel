@@ -67,6 +67,11 @@
                 @endif
 
                 @if ($okConfigured)
+                    <p class="text-sm text-gray-600">
+                        Для подключения другого профиля выйдите из текущего
+                        <a href="https://ok.ru/" target="_blank" rel="noopener noreferrer" class="underline">в Одноклассниках</a>,
+                        войдите там в нужный профиль и вернитесь к этой форме.
+                    </p>
                     <form action="{{ route('agents.ok.connect', $agent) }}" method="POST">
                         @csrf
                         <button type="submit" class="rounded-md bg-[#af4800] px-4 py-2 text-sm font-medium text-white hover:bg-[#943d00]">

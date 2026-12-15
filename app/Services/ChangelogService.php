@@ -31,7 +31,7 @@ class ChangelogService
     }
 
     /**
-     * @return list<array{version: string, date: string, changes: list<string>}>
+     * @return list<array{version: string, title: string, date: string, changes: list<string>}>
      */
     public function all(): array
     {
@@ -55,6 +55,7 @@ class ChangelogService
 
             $normalized[] = [
                 'version' => (string) $release['version'],
+                'title' => (string) ($release['title'] ?? ''),
                 'date' => (string) ($release['date'] ?? ''),
                 'changes' => array_values(array_map('strval', $changes)),
             ];
@@ -64,7 +65,7 @@ class ChangelogService
     }
 
     /**
-     * @return list<array{version: string, date: string, changes: list<string>}>
+     * @return list<array{version: string, title: string, date: string, changes: list<string>}>
      */
     public function latest(int $limit = 4): array
     {
