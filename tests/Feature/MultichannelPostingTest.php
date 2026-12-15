@@ -680,8 +680,12 @@ it('connects different OK profiles to agents in the same admin session', functio
         $start = $this->post(route('agents.ok.connect', $agent))->assertRedirect();
         parse_str((string) parse_url($start->headers->get('Location'), PHP_URL_QUERY), $query);
 
-        $this->get(route('agents.ok.callback', ['state' => $query['state'], 'code' => 'test-code']))
+        $this->get(route('agents.ok.callback', ['state' => 'invalid-state', 'code' => 'test-code']))
             ->assertRedirect(route('agents.edit', $agent))
+            ->assertSessionHas('ok_error');
+
+        $this->get(route('agents.ok.callback', ['state' => $query['state'], 'code' => 'test-code']))
+            ->assertRedirect('https://ok.ru/game/123')
             ->assertSessionHas('is_admin', true)
             ->assertSessionMissing(\App\Http\Controllers\AgentOkController::SESSION_KEY);
     }
