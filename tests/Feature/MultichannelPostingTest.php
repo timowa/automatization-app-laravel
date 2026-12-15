@@ -655,6 +655,41 @@ it('uploads product photos for the target OK group separately from the profile',
     }
 });
 
+it('connects different OK profiles to agents in the same admin session', function (): void {
+    config([
+        'services.ok.app_id' => '123',
+        'services.ok.app_key' => 'test-key',
+        'services.ok.app_secret' => 'test-secret',
+    ]);
+    $handler = new MockHandler([
+        new Response(200, [], '{"access_token":"first-token"}'),
+        new Response(200, [], '{"uid":"101"}'),
+        new Response(200, [], '{"access_token":"second-token"}'),
+        new Response(200, [], '{"uid":"202"}'),
+    ]);
+    $this->app->instance(
+        AgentOkAuthorization::class,
+        new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($handler)])),
+    );
+
+    $first = postingAgent(vk: false);
+    $second = postingAgent(phone: '79953742477', vk: false);
+    $this->withSession(['is_admin' => true]);
+
+    foreach ([$first, $second] as $agent) {
+        $start = $this->post(route('agents.ok.connect', $agent))->assertRedirect();
+        parse_str((string) parse_url($start->headers->get('Location'), PHP_URL_QUERY), $query);
+
+        $this->get(route('agents.ok.callback', ['state' => $query['state'], 'code' => 'test-code']))
+            ->assertRedirect(route('agents.edit', $agent))
+            ->assertSessionHas('is_admin', true)
+            ->assertSessionMissing(\App\Http\Controllers\AgentOkController::SESSION_KEY);
+    }
+
+    expect($first->okAccount()->firstOrFail()->profile_id)->toBe('101')
+        ->and($second->okAccount()->firstOrFail()->profile_id)->toBe('202');
+});
+
 it('reshares listings, updates a group product after a price drop and closes it on withdrawal', function (): void {
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake', 'expires_at' => now()->addHour()]);
