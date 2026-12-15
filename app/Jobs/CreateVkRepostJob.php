@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
@@ -13,6 +13,7 @@ use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use Illuminate\Bus\Queueable;
@@ -20,7 +21,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use VK\Exceptions\VKApiException;
 
@@ -79,13 +79,7 @@ class CreateVkRepostJob implements ShouldQueue
                 return;
             }
 
-            $acceptingCityValues = array_map(
-                fn (City $c) => $c->value,
-                $offerCity->acceptedGroupCities()
-            );
-
-            $groupIds = DB::table('channel_groups')->where('channel', 'vk')
-                ->whereIn('city', $acceptingCityValues)->distinct()->pluck('group_id')->all();
+            $groupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
             if ($groupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS]);
                 Log::channel('job')->info('Репост не выполнен: нет групп для города', [
@@ -141,7 +135,7 @@ class CreateVkRepostJob implements ShouldQueue
                     continue;
                 }
 
-                Log::channel('vk-reposts')->warning('Репост не выполнен', [
+                Log::channel($task->type->logChannel())->warning('Репост не выполнен', [
                     'post_id' => $postId,
                     'group_id' => $groupId,
                     'response' => $response,
@@ -163,7 +157,7 @@ class CreateVkRepostJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка репоста по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-reposts')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -173,7 +167,7 @@ class CreateVkRepostJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка репоста по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-reposts')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

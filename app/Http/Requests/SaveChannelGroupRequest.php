@@ -9,27 +9,27 @@ use App\Enums\PostingChannel;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
-class SaveChannelGroupRequest extends FormRequest
+final class SaveChannelGroupRequest extends FormRequest
 {
     public function rules(): array
     {
+        // vk_products.group_id is a signed INT. OK group IDs require BIGINT.
+        $maximum = $this->input('channel') === PostingChannel::VK->value ? 2147483647 : PHP_INT_MAX;
+
         return [
-            'group_id' => ['required', 'integer', 'min:1'],
-            'city' => ['required', Rule::enum(City::class)],
             'channel' => ['required', Rule::enum(PostingChannel::class)],
+            'city' => ['required', 'integer', Rule::enum(City::class)],
+            'group_id' => ['bail', 'required', 'regex:/^[1-9][0-9]*$/D', 'integer', 'max:'.$maximum],
         ];
     }
 
     public function messages(): array
     {
         return [
-            'group_id.required' => 'Укажите ID группы.',
-            'group_id.integer' => 'Укажите числовой ID группы.',
-            'group_id.min' => 'ID группы должен быть больше нуля.',
-            'city.required' => 'Выберите город.',
-            'city.enum' => 'Выберите город из списка.',
-            'channel.required' => 'Выберите канал.',
-            'channel.enum' => 'Выберите канал из списка.',
+            'channel.*' => 'Выберите площадку.',
+            'city.*' => 'Выберите город.',
+            'group_id.max' => 'ID группы превышает допустимое значение для этой площадки.',
+            'group_id.*' => 'Укажите положительный числовой ID группы без ссылки и знака минус.',
         ];
     }
 }

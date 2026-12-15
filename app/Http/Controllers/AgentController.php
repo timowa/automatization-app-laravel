@@ -223,13 +223,13 @@ class AgentController extends Controller
         $vkUser = $agent->vkUser;
         $paths = null;
 
-        Log::channel('vk-images')->info('Цикл загрузки визитки: старт', [
+        Log::channel('vk-cards')->info('Цикл загрузки визитки: старт', [
             'agent_id' => $agent->id,
             'vk_user_id' => $vkUser?->vk_user_id,
         ]);
 
         if ($vkUser === null || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-            Log::channel('vk-images')->warning('Цикл загрузки визитки: нет рабочего токена', [
+            Log::channel('vk-cards')->warning('Цикл загрузки визитки: нет рабочего токена', [
                 'agent_id' => $agent->id,
             ]);
 
@@ -241,7 +241,7 @@ class AgentController extends Controller
 
         $file = $request->file('card');
         if ($file === null) {
-            Log::channel('vk-images')->warning('Цикл загрузки визитки: файл не получен', [
+            Log::channel('vk-cards')->warning('Цикл загрузки визитки: файл не получен', [
                 'agent_id' => $agent->id,
             ]);
 
@@ -251,7 +251,7 @@ class AgentController extends Controller
             ], 422);
         }
 
-        Log::channel('vk-images')->info('Цикл загрузки визитки: исходный файл', [
+        Log::channel('vk-cards')->info('Цикл загрузки визитки: исходный файл', [
             'agent_id' => $agent->id,
             'original_name' => $file->getClientOriginalName(),
             'mime' => $file->getMimeType(),
@@ -262,7 +262,7 @@ class AgentController extends Controller
             $paths = $storeWelcomeCard->writeLocalFiles($agent, $file);
 
             $vkApi->setToken($vkUser->getToken());
-            Log::channel('vk-images')->info('Цикл загрузки визитки: отправка во ВК', [
+            Log::channel('vk-cards')->info('Цикл загрузки визитки: отправка во ВК', [
                 'agent_id' => $agent->id,
                 'vk_user_id' => $vkUser->vk_user_id,
                 'absolute_path' => $paths['absolute_original'],
@@ -276,7 +276,7 @@ class AgentController extends Controller
             Log::channel('job')->warning('Ошибка загрузки визитки автоприветствия', [
                 'agent_id' => $agent->id,
             ]);
-            Log::channel('vk-images')->error('Цикл загрузки визитки: ошибка', [
+            Log::channel('vk-cards')->error('Цикл загрузки визитки: ошибка', [
                 'agent_id' => $agent->id,
                 'vk_user_id' => $vkUser->vk_user_id,
                 'path' => $paths['path'] ?? null,
@@ -287,7 +287,7 @@ class AgentController extends Controller
                 'file' => $e->getFile(),
                 'line' => $e->getLine(),
             ]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-cards')->error($e->getMessage(), [
                 'agent_id' => $agent->id,
                 'context' => 'upload_welcome_card',
                 'exception' => $e::class,
@@ -305,7 +305,7 @@ class AgentController extends Controller
             'media_id' => $card->media_id,
             'card_id' => $card->id,
         ]);
-        Log::channel('vk-images')->info('Цикл загрузки визитки: завершён успешно', [
+        Log::channel('vk-cards')->info('Цикл загрузки визитки: завершён успешно', [
             'agent_id' => $agent->id,
             'vk_user_id' => $vkUser->vk_user_id,
             'card_id' => $card->id,
@@ -526,7 +526,7 @@ class AgentController extends Controller
 
             viewJson(true, [json_encode($response, JSON_UNESCAPED_UNICODE)]);
         } catch (\Throwable $e) {
-            Log::channel('vk')->error('Ошибка получения прав токена: '.$e->getMessage(), [
+            Log::channel('check_tokens')->error('Ошибка получения прав токена: '.$e->getMessage(), [
                 'agent_id' => $id,
                 'vk_user_id' => $vkUser->vk_user_id,
             ]);

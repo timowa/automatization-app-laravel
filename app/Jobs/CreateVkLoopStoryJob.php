@@ -135,7 +135,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
                 $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
             } catch (\Throwable $e) {
-                Log::channel('vk')->error($e->getMessage(), [
+                Log::channel($task->type->logChannel())->error($e->getMessage(), [
                     'task_id' => $this->taskId,
                     'trace' => $e->getTraceAsString(),
                 ]);
@@ -145,18 +145,18 @@ class CreateVkLoopStoryJob implements ShouldQueue
             }
         } catch (StoryPublicationSkippedException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->warning($e->getMessage(), ['task_id' => $this->taskId]);
+            Log::channel($task->type->logChannel())->warning($e->getMessage(), ['task_id' => $this->taskId]);
             Log::channel('job')->warning('Публикация loop-истории пропущена', ['task_id' => $this->taskId]);
         } catch (VkStoryNotSavedException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), ['task_id' => $this->taskId]);
+            Log::channel($task->type->logChannel())->error($e->getMessage(), ['task_id' => $this->taskId]);
             Log::channel('job')->warning('Ошибка публикации loop-истории по офферу', ['task_id' => $this->taskId]);
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel('job')->warning('Ошибка публикации loop-истории по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -166,7 +166,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка публикации loop-истории по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

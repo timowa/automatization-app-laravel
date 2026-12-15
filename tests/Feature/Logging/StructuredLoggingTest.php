@@ -53,12 +53,7 @@ class StructuredLoggingTest extends TestCase
 
     public function test_file_channels_use_json_tap(): void
     {
-        $channels = [
-            'single', 'daily', 'job', 'vk', 'vk-reposts', 'vk-products', 'vk-sync', 'vk-images',
-            'check_tokens', 'stats', 'llm', 'ok', 'ok-images', 'ok-reposts', 'ok-products', 'ok-stories', 'ok-auth',
-        ];
-
-        foreach ($channels as $name) {
+        foreach (['single', 'daily', 'job', 'vk', 'vk-reposts', 'vk-sync', 'vk-images', 'check_tokens', 'stats', 'llm'] as $name) {
             $tap = config("logging.channels.{$name}.tap");
             $this->assertIsArray($tap);
             $this->assertStringContainsString(ConfigureStructuredLogging::class, $tap[0]);

@@ -16,11 +16,11 @@ class ImageWatermarker
     private const LOGO_WIDTH_RATIO = 0.1;
     private const MARGIN = 20;
 
-    public function apply(string $imagePath): string
+    public function apply(string $imagePath, string $logChannel = 'vk-images'): string
     {
         try {
             if (!file_exists(self::LOGO_PATH)) {
-                Log::channel('vk-images')->warning('Файл логотипа не найден: ' . self::LOGO_PATH);
+                Log::channel($logChannel)->warning('Файл логотипа не найден: ' . self::LOGO_PATH);
 
                 return $imagePath;
             }
@@ -39,7 +39,7 @@ class ImageWatermarker
 
             return $imagePath;
         } catch (\Throwable $e) {
-            Log::channel('vk-images')->error('Ошибка нанесения водяного знака: ' . $e->getMessage());
+            Log::channel($logChannel)->error('Ошибка нанесения водяного знака: ' . $e->getMessage());
 
             return $imagePath;
         }

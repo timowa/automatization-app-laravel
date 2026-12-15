@@ -13,11 +13,11 @@ class ChannelGroup extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['group_id', 'city', 'channel'];
+    protected $fillable = ['channel', 'group_id', 'city'];
 
     protected $casts = [
+        'channel' => PostingChannel::class,
         'group_id' => 'integer',
         'city' => 'integer',
-        'channel' => PostingChannel::class,
     ];
 }

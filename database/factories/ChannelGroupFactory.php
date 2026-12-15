@@ -7,7 +7,7 @@ use App\Models\ChannelGroup;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends Factory\u003cChannelGroup\u003e
+ * @extends Factory<ChannelGroup>
  */
 class ChannelGroupFactory extends Factory
 {
@@ -16,9 +16,9 @@ class ChannelGroupFactory extends Factory
     public function definition(): array
     {
         return [
+            'channel' => PostingChannel::VK,
             'group_id' => fake()->unique()->numberBetween(100000000, 999999999),
             'city' => 2,
-            'channel' => PostingChannel::VK,
         ];
     }
 }

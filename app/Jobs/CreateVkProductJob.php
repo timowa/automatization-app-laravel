@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
@@ -16,6 +16,7 @@ use App\Models\VkProduct;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\WallPost\VkPostContextFactory;
@@ -24,7 +25,6 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use VK\Exceptions\VKApiException;
 
@@ -95,14 +95,8 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $acceptingCityValues = array_map(
-                fn (City $c) => $c->value,
-                $offerCity->acceptedGroupCities()
-            );
-
-            $cityGroupIds = DB::table('channel_groups')->where('channel', 'vk')
-                ->whereIn('city', $acceptingCityValues)->distinct()->pluck('group_id')->all();
-            if (empty($cityGroupIds)) {
+            $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
+            if ($cityGroupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,
@@ -159,7 +153,7 @@ class CreateVkProductJob implements ShouldQueue
                     if (! $this->hasMainPhoto($photoIds)) {
                         $failedGroups[] = $groupId;
                         $failureMessages[] = 'Нет главного фото товара';
-                        Log::channel('vk-products')->warning('Товар не создан: нет главного фото', [
+                        Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
                             'group_id' => $groupId,
                             'offer_id' => $offer->id,
                         ]);
@@ -180,7 +174,7 @@ class CreateVkProductJob implements ShouldQueue
                     if ($productId === null) {
                         $failedGroups[] = $groupId;
                         $failureMessages[] = 'ВКонтакте не вернул товар';
-                        Log::channel('vk-products')->warning('Не удалось создать товар в группе', [
+                        Log::channel($task->type->logChannel())->warning('Не удалось создать товар в группе', [
                             'group_id' => $groupId,
                             'offer_id' => $offer->id,
                         ]);
@@ -202,7 +196,7 @@ class CreateVkProductJob implements ShouldQueue
 
                     $failedGroups[] = $groupId;
                     $failureMessages[] = $th->getMessage();
-                    Log::channel('vk-products')->error('Ошибка создания товаров в группе '.$groupId, [
+                    Log::channel($task->type->logChannel())->error('Ошибка создания товаров в группе '.$groupId, [
                         'offer_id' => $offer->id,
                         'error' => $th->getMessage(),
                     ]);
@@ -239,7 +233,7 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-products')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -253,7 +247,7 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-products')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

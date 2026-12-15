@@ -22,11 +22,11 @@ use App\Jobs\CreateVkStoriesJob;
 use App\Jobs\EditVkProductJob;
 use App\Jobs\EndVkLoopStoryJob;
 use App\Jobs\UploadVkImagesJob;
+use App\Models\ChannelGroup;
 use App\Models\Offer;
 use App\Models\OfferImage;
 use App\Models\Publication;
 use App\Models\PublicationTask;
-use App\Models\ChannelGroup;
 use App\Models\VkLoopStory;
 use App\Models\VkProduct;
 use App\Models\VkUser;
@@ -212,9 +212,9 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_repost_job_filters_by_city_mapping(): void
     {
+        ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2]);
         $abakanGroup = ChannelGroup::factory()->create(['city' => 1]);
         $kyzylGroup = ChannelGroup::factory()->create(['city' => 2]);
-        ChannelGroup::factory()->create(['city' => 2, 'channel' => 'ok']);
         $postTask = $this->createPostTaskForCity(2);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
@@ -860,6 +860,7 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_product_job_filters_by_city_mapping(): void
     {
+        ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2]);
         $abakanGroup = ChannelGroup::factory()->create(['city' => 1]);
         $kyzylGroup = ChannelGroup::factory()->create(['city' => 2]);
         $postTask = $this->createPostTaskForCity(2);

@@ -126,7 +126,7 @@ class UploadVkImagesJob implements ShouldQueue
                     }
 
                     $attempts[$image->id]++;
-                    Log::channel('vk-images')->info('Загрузка изображения', [
+                    Log::channel($task->type->logChannel())->info('Загрузка изображения', [
                         'offer' => $offer->code,
                         'image_id' => $image->id,
                         'attempt' => $attempts[$image->id],
@@ -187,14 +187,14 @@ class UploadVkImagesJob implements ShouldQueue
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel('job')->warning('Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
-            Log::channel('vk-images')->warning($e->getMessage(), ['task_id' => $this->taskId]);
+            Log::channel($task->type->logChannel())->warning($e->getMessage(), ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-images')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -208,7 +208,7 @@ class UploadVkImagesJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('vk-images')->error($e->getMessage(), [
+            Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
                 'file' => $e->getFile(),

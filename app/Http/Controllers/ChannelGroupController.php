@@ -6,28 +6,34 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\SaveChannelGroupRequest;
 use App\Models\ChannelGroup;
+use App\Services\Posting\ChannelGroupDirectory;
 use Illuminate\Http\RedirectResponse;
 
-class ChannelGroupController extends Controller
+final class ChannelGroupController extends Controller
 {
-    public function store(SaveChannelGroupRequest $request): RedirectResponse
+    public function store(SaveChannelGroupRequest $request, ChannelGroupDirectory $groups): RedirectResponse
     {
-        ChannelGroup::create($request->validated());
+        $groups->save(new ChannelGroup, $request->validated());
 
-        return to_route('misc', ['tab' => 'groups'])->with('group_status', 'Группа добавлена.');
+        return $this->backToGroups('Группа добавлена.');
     }
 
-    public function update(SaveChannelGroupRequest $request, ChannelGroup $group): RedirectResponse
+    public function update(SaveChannelGroupRequest $request, ChannelGroup $group, ChannelGroupDirectory $groups): RedirectResponse
     {
-        $group->update($request->validated());
+        $groups->save($group, $request->validated());
 
-        return to_route('misc', ['tab' => 'groups'])->with('group_status', 'Группа сохранена.');
+        return $this->backToGroups('Изменения сохранены.');
     }
 
-    public function destroy(ChannelGroup $group): RedirectResponse
+    public function destroy(ChannelGroup $group, ChannelGroupDirectory $groups): RedirectResponse
     {
-        $group->delete();
+        $groups->delete($group);
 
-        return to_route('misc', ['tab' => 'groups'])->with('group_status', 'Группа удалена.');
+        return $this->backToGroups('Группа удалена.');
+    }
+
+    private function backToGroups(string $message): RedirectResponse
+    {
+        return redirect()->route('misc', ['tab' => 'groups'])->with('group_status', $message);
     }
 }

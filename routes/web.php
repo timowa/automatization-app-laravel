@@ -5,6 +5,7 @@ use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\ChangelogController;
+use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\MiscController;
 use App\Http\Controllers\OfferAdminController;
 use App\Http\Controllers\OfferController;

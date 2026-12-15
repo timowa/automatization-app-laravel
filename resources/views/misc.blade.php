@@ -7,16 +7,16 @@
         <h1 class="text-2xl font-bold mb-6">Прочее</h1>
 
         <div class="flex flex-wrap gap-2 border-b border-gray-200 mb-6" role="tablist">
-            <button type="button" @class(['misc-tab px-4 py-2 text-sm font-medium border-b-2 -mb-px', 'border-blue-600 text-blue-700' => !$showGroups, 'border-transparent text-gray-600 hover:text-gray-900' => $showGroups]) data-tab="birthday">Поздравления с ДР</button>
+            <button type="button" class="misc-tab px-4 py-2 text-sm font-medium border-b-2 border-blue-600 text-blue-700 -mb-px" data-tab="birthday">Поздравления с ДР</button>
             <button type="button" class="misc-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-600 hover:text-gray-900 -mb-px" data-tab="discount">Скидка на ДР</button>
             <button type="button" class="misc-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-600 hover:text-gray-900 -mb-px" data-tab="welcome">Автоприветствие</button>
             <button type="button" class="misc-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-600 hover:text-gray-900 -mb-px" data-tab="comments">Комментарии</button>
-            <a href="{{ route('misc', ['tab' => 'groups']) }}"
-               @class(['misc-tab px-4 py-2 text-sm font-medium border-b-2 -mb-px', 'border-blue-600 text-blue-700' => $showGroups, 'border-transparent text-gray-600 hover:text-gray-900' => !$showGroups])
-               data-tab="groups">Группы</a>
+            <button type="button" class="misc-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-600 hover:text-gray-900 -mb-px" data-tab="groups">Группы</button>
         </div>
 
-        <div @class(['misc-panel space-y-8', 'hidden' => $showGroups]) data-panel="birthday">
+        @include('partials.channel-groups')
+
+        <div class="misc-panel space-y-8" data-panel="birthday">
             @include('partials.standard-text-field', [
                 'fieldId' => 'text-birthday-male',
                 'label' => 'Поздравление для мужчин',
@@ -116,11 +116,6 @@
                 </ul>
             </div>
         </div>
-        @if ($showGroups)
-            <div class="misc-panel" data-panel="groups">
-                @include('partials.channel-groups')
-            </div>
-        @endif
     </div>
 @endsection
 
@@ -151,10 +146,6 @@ document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.misc-tab').forEach(function (tab) {
         tab.addEventListener('click', function () {
             const name = tab.dataset.tab;
-            if (name === 'groups') return;
-            if (new URL(window.location.href).searchParams.get('tab') === 'groups') {
-                window.history.replaceState(null, '', @json(route('misc')));
-            }
             document.querySelectorAll('.misc-tab').forEach(function (t) {
                 const active = t.dataset.tab === name;
                 t.classList.toggle('border-blue-600', active);
@@ -167,6 +158,10 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         });
     });
+
+    if (new URLSearchParams(location.search).get('tab') === 'groups' || @json($errors->any())) {
+        document.querySelector('[data-tab="groups"]').click();
+    }
 
     document.querySelectorAll('[data-placeholder-badges]').forEach(function (wrap) {
         const field = wrap.closest('.standard-text-field');

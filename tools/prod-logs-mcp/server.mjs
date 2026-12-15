@@ -1,15 +1,9 @@
+import { socialLogChannels as CHANNELS } from '../../scripts/social-log-channels.mjs';
 import { spawn } from 'node:child_process';
 
 const HOST = process.env.PROD_LOG_FTP_HOST ?? '';
 const USER = process.env.PROD_LOG_FTP_USER ?? '';
 const PASSWORD = process.env.PROD_LOG_FTP_PASSWORD ?? '';
-
-const CHANNELS = [
-  ['vk', 'vk/posts/error-{date}.log'],
-  ['vk-images', 'vk/images/error-{date}.log'],
-  ['vk-sync', 'vk/sync/error-{date}.log'],
-  ['vk-reposts', 'vk/reposts/error-{date}.log'],
-];
 
 const LINE = /^\[([^\]]+)\] \w+\.(INFO|WARNING|ERROR): (.*)$/;
 
@@ -212,7 +206,7 @@ export function summarizeLog(text) {
 }
 
 export function buildReport(date, channels) {
-  const order = ['vk', 'vk-images', 'vk-sync', 'vkRepost'];
+  const order = CHANNELS.map(([name]) => name);
   const files = {};
   const missing = [];
   const downloadErrors = [];
@@ -251,7 +245,7 @@ export function buildReport(date, channels) {
   return {
     date,
     timezone: 'Europe/Moscow',
-    note: 'Только журналы vk, vk-images, vk-sync и vkRepost. errors — их WARNING и ERROR, без обычных записей. missing_files — файла или каталога нет. download_errors — скачивание сорвалось, файл может существовать.',
+    note: 'Только журналы ВК и ОК. errors — их WARNING и ERROR, без обычных записей. missing_files — файла или каталога нет. download_errors — скачивание сорвалось, файл может существовать.',
     files,
     missing_files: missing,
     download_errors: downloadErrors,
@@ -289,7 +283,7 @@ async function summarizeDay(date) {
 const TOOLS = [
   {
     name: 'summarize_prod_logs',
-    description: 'Ошибки журналов vk, vk-images, vk-sync и vkRepost за сутки по Москве. errors — WARNING и ERROR. missing_files — файла нет. download_errors — скачивание сорвалось. Сырой журнал повторно не запрашивать.',
+    description: 'Ошибки журналов ВК и ОК за сутки по Москве. errors — WARNING и ERROR. missing_files — файла нет. download_errors — скачивание сорвалось. Сырой журнал повторно не запрашивать.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -372,14 +366,14 @@ if (process.argv.includes('--self-test')) {
     vk: { present: true, path: 'vk/posts/error-2026-10-22.log', ...vk },
     'vk-images': { present: false, path: 'vk/images/error-2026-10-22.log', missing: true },
     'vk-sync': { present: false, path: 'vk/sync/error-2026-10-22.log', missing: false, error: '425' },
-    vkRepost: { present: false, path: 'vk/reposts/error-2026-10-22.log', missing: true },
+    'vk-reposts': { present: false, path: 'vk/reposts/error-2026-10-22.log', missing: true },
   });
   const ok = vk.counts.INFO === 1
     && vk.errors.length === 2
     && report.errors.length === 2
     && report.errors[0].channel === 'vk'
     && report.missing_files.includes('vk-images')
-    && report.missing_files.includes('vkRepost')
+    && report.missing_files.includes('vk-reposts')
     && report.download_errors.some((item) => item.channel === 'vk-sync')
     && !JSON.stringify(report).includes('Загрузка изображения');
   const jsonSummary = summarizeLog([

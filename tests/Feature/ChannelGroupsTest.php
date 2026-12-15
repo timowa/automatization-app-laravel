@@ -2,72 +2,97 @@
 
 declare(strict_types=1);
 
+use App\Enums\City;
+use App\Enums\PostingChannel;
 use App\Models\ChannelGroup;
+use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Posting\ChannelGroupDirectory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
 
-it('preserves existing group IDs and cities when moving VK groups to the channel table', function (): void {
-    $migration = require database_path('migrations/2026_12_11_000003_rename_vk_groups_to_channel_groups.php');
+it('keeps existing VK groups and their IDs when migrating the directory', function (): void {
+    $migration = require database_path('migrations/2026_12_14_000001_create_channel_groups_from_vk_groups.php');
     $migration->down();
-
-    $oldGroup = ['id' => 7, 'group_id' => 123456, 'city' => 2];
-    DB::table('vk_groups')->insert($oldGroup);
-
+    $row = ['id' => 15, 'group_id' => 1234, 'city' => 2];
+    DB::table('vk_groups')->insert($row);
     $migration->up();
 
-    $this->assertDatabaseHas('channel_groups', [...$oldGroup, 'channel' => 'vk']);
+    $this->assertDatabaseHas('channel_groups', $row + ['channel' => 'vk']);
+    expect(Schema::hasTable('vk_groups'))->toBeFalse();
 });
 
-it('allows an admin to create, view, update and delete a group from the groups tab', function (): void {
+it('stops before changing the old table when VK group IDs repeat', function (): void {
+    $migration = require database_path('migrations/2026_12_14_000001_create_channel_groups_from_vk_groups.php');
+    $migration->down();
+    DB::table('vk_groups')->insert([['group_id' => 42, 'city' => 1], ['group_id' => 42, 'city' => 2]]);
+
+    expect(fn () => $migration->up())->toThrow(RuntimeException::class, 'Проверьте повторяющиеся ID групп');
+    $this->assertDatabaseCount('vk_groups', 2);
+    expect(Schema::hasTable('channel_groups'))->toBeFalse();
+});
+
+it('limits group changes to administrators', function (): void {
+    $group = ChannelGroup::factory()->create();
+    $this->post('/misc/groups')->assertRedirect('/login');
+    $this->put('/misc/groups/'.$group->id)->assertRedirect('/login');
+    $this->delete('/misc/groups/'.$group->id)->assertRedirect('/login');
+    $this->assertDatabaseCount('channel_groups', 1);
+});
+
+it('manages groups from the groups tab and preserves large OK identifiers', function (): void {
     $this->withoutVite();
     $this->withSession(['is_admin' => true]);
-
-    $data = ['channel' => 'ok', 'city' => 2, 'group_id' => '70000000000001'];
+    $data = ['channel' => 'ok', 'city' => '2', 'group_id' => '9007199254740993'];
     $this->post('/misc/groups', $data)->assertRedirect('/misc?tab=groups');
-    $group = ChannelGroup::sole();
-    $this->assertDatabaseHas('channel_groups', $data);
+    $id = DB::table('channel_groups')->value('id');
+    $this->get('/misc?tab=groups&edit='.$id)->assertOk()
+        ->assertSee('data-tab="groups"', false)->assertSee('Одноклассники')
+        ->assertSee('value="9007199254740993"', false)->assertSee('Сохранить');
 
-    $this->get('/misc?tab=groups&edit='.$group->id)
-        ->assertOk()
-        ->assertSee('Редактировать группу')
-        ->assertSee('Одноклассники')
-        ->assertSee($data['group_id']);
-
-    $updated = ['channel' => 'vk', 'city' => 1, 'group_id' => '239430043'];
-    $this->put('/misc/groups/'.$group->id, $updated)->assertRedirect('/misc?tab=groups');
-    $this->assertDatabaseHas('channel_groups', ['id' => $group->id, ...$updated]);
-
-    $this->delete('/misc/groups/'.$group->id)->assertRedirect('/misc?tab=groups');
-    $this->assertDatabaseMissing('channel_groups', ['id' => $group->id]);
-});
-
-it('requires a supported channel and admin access to save groups', function (): void {
-    $this->post('/misc/groups', ['channel' => 'vk', 'city' => 1, 'group_id' => '123'])
-        ->assertRedirect();
-
-    $this->withSession(['is_admin' => true]);
-    $this->from('/misc?tab=groups')->post('/misc/groups', ['city' => 1, 'group_id' => '123'])
-        ->assertRedirect('/misc?tab=groups')
-        ->assertSessionHasErrors('channel');
-
-    $this->from('/misc?tab=groups')->post('/misc/groups', ['channel' => 'invalid', 'city' => 1, 'group_id' => '123'])
-        ->assertRedirect('/misc?tab=groups')
-        ->assertSessionHasErrors('channel');
+    $changed = ['channel' => 'vk', 'city' => 1, 'group_id' => 222];
+    $this->put('/misc/groups/'.$id, $changed)->assertRedirect('/misc?tab=groups');
+    $this->assertDatabaseHas('channel_groups', $changed + ['id' => $id]);
+    $this->delete('/misc/groups/'.$id)->assertRedirect('/misc?tab=groups');
     $this->assertDatabaseCount('channel_groups', 0);
+    $this->delete('/misc/groups/'.$id)->assertNotFound();
 });
 
-it('sorts groups by channel and shows the most recently added groups first within each channel', function (): void {
-    $this->withoutVite();
+it('rejects invalid channels, cities and identifiers', function (string $field, mixed $value): void {
+    $this->withSession(['is_admin' => true])->postJson('/misc/groups', [
+        $field => $value,
+    ] + ['channel' => 'vk', 'city' => 1, 'group_id' => 7])->assertUnprocessable()->assertJsonValidationErrors($field);
+    $this->assertDatabaseCount('channel_groups', 0);
+})->with([
+    ['channel', 'other'], ['city', '3'], ['group_id', '0'], ['group_id', '-1'],
+    ['group_id', '12.5'], ['group_id', '1e3'], ['group_id', '2147483648'],
+]);
 
-    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 100001]);
-    ChannelGroup::factory()->create(['channel' => 'vk', 'city' => 1, 'group_id' => 100002]);
-    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2, 'group_id' => 100003]);
-    ChannelGroup::factory()->create(['channel' => 'vk', 'city' => 2, 'group_id' => 100004]);
+it('allows the same ID across channels but prevents duplicate inserts and edits within a channel', function (): void {
+    $this->withSession(['is_admin' => true]);
+    $vk = ['channel' => 'vk', 'city' => 1, 'group_id' => 42];
+    $this->post('/misc/groups', $vk)->assertSessionHasNoErrors();
+    $this->post('/misc/groups', ['channel' => 'ok'] + $vk)->assertSessionHasNoErrors();
+    $this->postJson('/misc/groups', ['city' => 2] + $vk)->assertJsonValidationErrors('group_id');
+    $id = DB::table('channel_groups')->where('channel', 'ok')->value('id');
+    $this->putJson('/misc/groups/'.$id, $vk)->assertJsonValidationErrors('group_id');
+    $this->assertDatabaseHas('channel_groups', ['channel' => 'ok'] + $vk);
+    $this->assertDatabaseCount('channel_groups', 2);
+});
 
-    $this->withSession(['is_admin' => true])->get('/misc?tab=groups')
-        ->assertOk()
-        ->assertSeeInOrder(['100003', '100001', '100004', '100002']);
+it('filters groups by channel and city and only requests group access for OK groups', function (): void {
+    $directory = app(ChannelGroupDirectory::class);
+    $auth = app(AgentOkAuthorization::class);
+    ChannelGroup::factory()->create(['channel' => 'vk', 'city' => 1, 'group_id' => 10]);
+    expect($auth->authorizationUrl('test'))->not->toContain('GROUP_CONTENT');
+    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 11]);
+    ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 2, 'group_id' => 12]);
+    expect($auth->authorizationUrl('test'))->toContain('GROUP_CONTENT')
+        ->and($directory->idsFor(PostingChannel::OK, City::ABAKAN))->toBe([11, 12])
+        ->and($directory->idsFor(PostingChannel::OK, City::KYZYL))->toBe([12])
+        ->and($directory->idsFor(PostingChannel::VK, City::ABAKAN))->toBe([10])
+        ->and($directory->idsFor(PostingChannel::OK, null))->toBe([]);
 });

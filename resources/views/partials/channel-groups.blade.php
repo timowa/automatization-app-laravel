@@ -1,88 +1,87 @@
-@if (session('group_status'))
-    <p role="status" class="mb-4 text-sm text-green-700">{{ session('group_status') }}</p>
-@endif
+<div class="misc-panel hidden space-y-6" data-panel="groups">
+    <div>
+        <h2 class="text-lg font-semibold">Группы для публикаций</h2>
+        <p class="mt-1 text-sm text-gray-600">Список общий для всех агентов. Объекты из Абакана публикуются в группах обоих городов, из Кызыла — только в кызыльских.</p>
+    </div>
 
-<h2 class="mb-3 text-lg font-semibold">{{ $editingGroup ? 'Редактировать группу' : 'Добавить группу' }}</h2>
-
-<form method="POST" action="{{ $editingGroup ? route('misc.groups.update', $editingGroup->id) : route('misc.groups.store') }}"
-      class="mb-6 grid gap-3 md:grid-cols-3">
-    @csrf
-    @if ($editingGroup)
-        @method('PUT')
+    @if (session('group_status'))
+        <p role="status" class="rounded-lg bg-green-50 px-4 py-3 text-sm text-green-800">{{ session('group_status') }}</p>
     @endif
 
-    <div>
-        <label for="channel-group-channel" class="mb-1 block text-sm font-medium">Канал</label>
-        <select id="channel-group-channel" name="channel" required class="w-full rounded border border-gray-300 px-3 py-2">
-            <option value="">Выберите канал</option>
-            @foreach ($groupChannels as $channel)
-                <option value="{{ $channel->value }}" @selected(old('channel', $editingGroup?->channel) === $channel->value)>{{ $channel->label() }}</option>
-            @endforeach
-        </select>
-        @error('channel') <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p> @enderror
-    </div>
-
-    <div>
-        <label for="channel-group-city" class="mb-1 block text-sm font-medium">Город</label>
-        <select id="channel-group-city" name="city" required class="w-full rounded border border-gray-300 px-3 py-2">
-            <option value="">Выберите город</option>
-            @foreach ($groupCities as $city)
-                <option value="{{ $city->value }}" @selected((string) old('city', $editingGroup?->city) === (string) $city->value)>{{ $city->label() }}</option>
-            @endforeach
-        </select>
-        @error('city') <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p> @enderror
-    </div>
-
-    <div>
-        <label for="channel-group-id" class="mb-1 block text-sm font-medium">ID группы</label>
-        <input id="channel-group-id" name="group_id" inputmode="numeric" pattern="[1-9][0-9]*" required
-               value="{{ old('group_id', $editingGroup?->group_id) }}" class="w-full rounded border border-gray-300 px-3 py-2">
-        @error('group_id') <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p> @enderror
-    </div>
-
-    <div class="flex items-center gap-3 md:col-span-3">
-        <button type="submit" class="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
-            {{ $editingGroup ? 'Сохранить' : 'Добавить группу' }}
-        </button>
+    <form method="POST" class="rounded-xl bg-gray-50 p-4 space-y-4"
+          action="{{ $editingGroup ? route('misc.groups.update', $editingGroup->id) : route('misc.groups.store') }}">
+        @csrf
         @if ($editingGroup)
-            <a href="{{ route('misc', ['tab' => 'groups']) }}" class="text-sm text-gray-700 hover:underline">Отмена</a>
+            @method('PUT')
+            <h3 class="font-medium">Редактирование группы {{ $editingGroup->group_id }}</h3>
         @endif
-    </div>
-</form>
+        <div class="flex flex-wrap items-end gap-3">
+            <label class="flex flex-col gap-1 text-sm font-medium grow">
+                Площадка
+                <select name="channel" required class="rounded-lg border border-gray-300 bg-white px-3 h-10">
+                    @foreach ($groupChannels as $channel)
+                        <option value="{{ $channel->value }}" @selected(old('channel', $editingGroup?->channel) === $channel->value)>{{ $channel->label() }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="flex flex-col gap-1 text-sm font-medium grow">
+                Город
+                <select name="city" required class="rounded-lg border border-gray-300 bg-white px-3 h-10">
+                    @foreach ($cities as $city)
+                        <option value="{{ $city->value }}" @selected(old('city', $editingGroup?->city) == $city->value)>{{ $city->label() }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label class="flex flex-col gap-1 text-sm font-medium grow">
+                ID группы
+                <input type="text" name="group_id" inputmode="numeric" required pattern="[1-9][0-9]*" maxlength="19"
+                       class="h-10 rounded-lg border border-gray-300 bg-white px-3" placeholder="Например, 123456789"
+                       value="{{ old('group_id', $editingGroup?->group_id) }}">
+            </label>
+            <button type="submit" class="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700">
+                {{ $editingGroup ? 'Сохранить' : 'Добавить группу' }}
+            </button>
+            @if ($editingGroup)
+                <a href="{{ route('misc', ['tab' => 'groups']) }}" class="px-3 py-2 text-sm text-gray-600 hover:underline">Отмена</a>
+            @endif
+        </div>
+        @foreach ($errors->all() as $message)
+            <p role="alert" class="text-sm text-red-700">{{ $message }}</p>
+        @endforeach
+    </form>
 
-@if ($groups->isEmpty())
-    <p class="text-sm text-gray-600">Групп пока нет.</p>
-@else
-    <div class="overflow-x-auto">
-        <table class="w-full text-left text-sm">
-            <thead class="border-b border-gray-200 text-gray-700">
-                <tr>
-                    <th scope="col" class="px-3 py-2">Канал</th>
-                    <th scope="col" class="px-3 py-2">Город</th>
-                    <th scope="col" class="px-3 py-2">ID группы</th>
-                    <th scope="col" class="px-3 py-2">Действия</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-200">
-                @foreach ($groups as $group)
-                    <tr>
-                        <td class="px-3 py-2">{{ \App\Enums\PostingChannel::tryFrom($group->channel)?->label() ?? $group->channel }}</td>
-                        <td class="px-3 py-2">{{ \App\Enums\City::tryFrom($group->city)?->label() ?? $group->city }}</td>
-                        <td class="whitespace-nowrap px-3 py-2">{{ $group->group_id }}</td>
-                        <td class="px-3 py-2">
-                            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <a href="{{ route('misc', ['tab' => 'groups', 'edit' => $group->id]) }}" class="text-blue-700 hover:underline">Редактировать</a>
-                                <form method="POST" action="{{ route('misc.groups.destroy', $group->id) }}"
-                                      onsubmit="return confirm('Удалить группу из списка?')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button type="submit" class="text-red-700 hover:underline">Удалить</button>
-                                </form>
+    <div class="grid gap-5 lg:grid-cols-2">
+        @foreach ($groupChannels as $channel)
+            @php($rows = $groups->get($channel->value, collect()))
+            <section class="rounded-xl border border-gray-200 overflow-hidden">
+                <h3 class="flex items-center gap-2 px-4 py-3 font-semibold bg-gray-50">
+                    <img src="{{ asset('icons/'.$channel->value.'.svg') }}" width="22" height="22" alt="">
+                    {{ $channel->label() }}
+                    <span class="ml-auto text-sm font-normal text-gray-500">{{ $rows->count() }}</span>
+                </h3>
+                <ul class="divide-y divide-gray-100">
+                    @forelse ($rows as $row)
+                        <li class="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                            <div class="grow">
+                                <div class="font-medium tabular-nums">{{ $row->group_id }}</div>
+                                <div class="text-gray-500">{{ \App\Enums\City::tryFrom($row->city)?->label() ?? 'Город не указан' }}</div>
                             </div>
-                        </td>
-                    </tr>
-                @endforeach
-            </tbody>
-        </table>
+                            <a href="{{ route('misc', ['tab' => 'groups', 'edit' => $row->id]) }}" class="text-blue-700 hover:underline">Изменить</a>
+                            <form method="POST" action="{{ route('misc.groups.destroy', $row->id) }}"
+                                  onsubmit="return confirm('Удалить группу {{ $row->group_id }} из списка «{{ $channel->label() }}»?')">
+                                @csrf
+                                @method('DELETE')
+                                <button class="text-red-600 hover:underline" type="submit">Удалить</button>
+                            </form>
+                        </li>
+                    @empty
+                        <li class="px-4 py-6 text-sm text-center text-gray-500">Пока нет групп</li>
+                    @endforelse
+                </ul>
+                @if ($channel === \App\Enums\PostingChannel::OK)
+                    <p class="border-t border-gray-100 p-4 text-sm text-gray-600">Если агент подключил Одноклассники до добавления первой группы, обновите токен в его карточке, чтобы разрешить публикации в группах.</p>
+                @endif
+            </section>
+        @endforeach
     </div>
-@endif
+</div>

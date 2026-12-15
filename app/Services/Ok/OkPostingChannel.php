@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Ok;
 
 use App\DTO\OfferChanged;
-use App\Enums\City;
 use App\Enums\Deal;
 use App\Enums\OfferStatus;
 use App\Enums\PostingChannel;
@@ -16,9 +15,9 @@ use App\Models\PublicationTask;
 use App\Scenarios\Rules\AgentChangedRule;
 use App\Scenarios\Rules\FirstArchiveRecordRule;
 use App\Scenarios\Rules\PriceDecreasedRule;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\ChannelHandler;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -28,7 +27,10 @@ final class OkPostingChannel implements ChannelHandler
 
     private const PROFILE = 'profile';
 
-    public function __construct(private readonly OkProfilePublisher $publisher) {}
+    public function __construct(
+        private readonly OkProfilePublisher $publisher,
+        private readonly ChannelGroupDirectory $directory,
+    ) {}
 
     public function connected(Agent $agent): bool
     {
@@ -79,15 +81,12 @@ final class OkPostingChannel implements ChannelHandler
         if ($cleanup === null && $offer->images()->exists()) {
             $actions[] = ['id' => 'moment', 'operation' => 'moment', 'destination' => self::PROFILE, 'depends_on' => [self::POST]];
         }
-        $groups = $this->groupsForOffer($offer);
-        if ($cleanup === null) {
-            foreach ($groups as $group) {
+        foreach ($this->groups($offer) as $group) {
+            if ($cleanup === null) {
                 $actions[] = ['id' => "reshare-$group", 'operation' => 'reshare', 'destination' => $group, 'depends_on' => [self::POST]];
             }
-        }
-        foreach ($groups as $group) {
             if ($active && $priced) {
-                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group, 'depends_on' => ["reshare-$group"]];
+                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group];
             } elseif (! $active && $this->productId($offer, $group) !== null) {
                 $actions[] = ['id' => "close-$group", 'operation' => 'close', 'destination' => $group];
             }
@@ -96,22 +95,9 @@ final class OkPostingChannel implements ChannelHandler
         return $actions ? ['scenario' => $scenario->value, 'actions' => $actions] : null;
     }
 
-    /** @return list<string> */
-    private function groupsForOffer(Offer $offer): array
+    private function groups(Offer $offer): array
     {
-        $city = $offer->city();
-        if ($city === null) {
-            return [];
-        }
-
-        return DB::table('channel_groups')
-            ->where('channel', PostingChannel::OK->value)
-            ->whereIn('city', array_map(static fn (City $city): int => $city->value, $city->acceptedGroupCities()))
-            ->distinct()
-            ->orderBy('group_id')
-            ->pluck('group_id')
-            ->map(static fn (int|string $group): string => (string) $group)
-            ->all();
+        return array_map('strval', $this->directory->idsFor(PostingChannel::OK, $offer->city()));
     }
 
     private function productId(Offer $offer, string $group): ?string
@@ -136,7 +122,7 @@ final class OkPostingChannel implements ChannelHandler
             return $this->publisher->moment($offer, $account, $key, $dependencies[self::POST]);
         }
         if ($operation !== self::POST) {
-            if (! $this->supports($operation) || ! in_array($destination, $this->groupsForOffer($offer), true)) {
+            if (! $this->supports($operation) || ! in_array($destination, $this->groups($offer), true)) {
                 throw new InvalidArgumentException('Unsupported OK group action or destination.');
             }
             $id = $operation === 'reshare' ? $dependencies[self::POST] : $this->productId($offer, $destination);

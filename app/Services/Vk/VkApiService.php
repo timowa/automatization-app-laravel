@@ -871,14 +871,14 @@ VKSCRIPT;
     public function uploadMessagesPhoto(string $absolutePath): int
     {
         if (! is_file($absolutePath)) {
-            Log::channel('vk-images')->error('Файл визитки не найден перед загрузкой во ВК', [
+            Log::channel('vk-cards')->error('Файл визитки не найден перед загрузкой во ВК', [
                 'path' => $absolutePath,
             ]);
             throw new \RuntimeException('Файл визитки не найден');
         }
 
         $imageInfo = @getimagesize($absolutePath);
-        Log::channel('vk-images')->info('Начало загрузки визитки во ВК', [
+        Log::channel('vk-cards')->info('Начало загрузки визитки во ВК', [
             'path' => $absolutePath,
             'size_bytes' => filesize($absolutePath),
             'image_info' => $imageInfo,
@@ -886,12 +886,12 @@ VKSCRIPT;
 
         try {
             $address = $this->client->photos()->getMessagesUploadServer($this->token);
-            Log::channel('vk-images')->info('Получен адрес для загрузки визитки', [
+            Log::channel('vk-cards')->info('Получен адрес для загрузки визитки', [
                 'address' => $address,
             ]);
 
             $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $absolutePath);
-            Log::channel('vk-images')->info('Ответ ВК по загрузке визитки на upload-сервер', [
+            Log::channel('vk-cards')->info('Ответ ВК по загрузке визитки на upload-сервер', [
                 'response' => $upload,
                 'params' => [
                     'upload_url' => $address['upload_url'] ?? null,
@@ -901,7 +901,7 @@ VKSCRIPT;
             ]);
 
             if (empty($upload['photo'])) {
-                Log::channel('vk-images')->error('Upload-сервер ВК вернул пустое поле photo', [
+                Log::channel('vk-cards')->error('Upload-сервер ВК вернул пустое поле photo', [
                     'path' => $absolutePath,
                     'size_bytes' => is_file($absolutePath) ? filesize($absolutePath) : null,
                     'upload_response' => $upload,
@@ -917,14 +917,14 @@ VKSCRIPT;
             ];
             $saved = $this->client->photos()->saveMessagesPhoto($this->token, $saveParams);
 
-            Log::channel('vk-images')->info('Ответ ВК по сохранению визитки', [
+            Log::channel('vk-cards')->info('Ответ ВК по сохранению визитки', [
                 'response' => $saved,
                 'params' => $saveParams,
             ]);
 
             $mediaId = (int) ($saved[0]['id'] ?? 0);
             if ($mediaId <= 0) {
-                Log::channel('vk-images')->error('photos.saveMessagesPhoto не вернул id визитки', [
+                Log::channel('vk-cards')->error('photos.saveMessagesPhoto не вернул id визитки', [
                     'path' => $absolutePath,
                     'save_response' => $saved,
                     'save_params' => $saveParams,
@@ -932,14 +932,14 @@ VKSCRIPT;
                 throw new \RuntimeException('ВКонтакте не вернул id визитки');
             }
 
-            Log::channel('vk-images')->info('Визитка успешно сохранена во ВК', [
+            Log::channel('vk-cards')->info('Визитка успешно сохранена во ВК', [
                 'media_id' => $mediaId,
                 'owner_id' => $saved[0]['owner_id'] ?? null,
             ]);
 
             return $mediaId;
         } catch (\Throwable $th) {
-            Log::channel('vk-images')->error('Ошибка загрузки визитки во ВК: '.$th->getMessage(), [
+            Log::channel('vk-cards')->error('Ошибка загрузки визитки во ВК: '.$th->getMessage(), [
                 'path' => $absolutePath,
                 'exception' => $th::class,
                 'code' => $th->getCode(),
@@ -1045,7 +1045,7 @@ VKSCRIPT;
                     ? $image
                     : downloadFile($image, storage_path('app/tmp'));
 
-                $filename = (new ImageWatermarker)->apply($filename);
+                $filename = (new ImageWatermarker)->apply($filename, 'vk-products');
 
                 if (is_file($image) === false) {
                     $files[] = $filename;
@@ -1060,7 +1060,7 @@ VKSCRIPT;
                     throw $th;
                 }
 
-                Log::channel('vk-images')->error('Ошибка при получении изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
+                Log::channel('vk-products')->error('Ошибка при получении изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
 
                 continue;
             }
@@ -1096,7 +1096,7 @@ VKSCRIPT;
 
             $response = is_array($decoded) ? ($decoded['response'] ?? null) : null;
             if (! is_array($response)) {
-                Log::channel('vk-images')->error('ВКонтакте не вернул фото товара', [
+                Log::channel('vk-products')->error('ВКонтакте не вернул фото товара', [
                     'response' => is_array($decoded) ? $this->redactSecrets($decoded) : null,
                 ]);
             } else {
@@ -1107,7 +1107,7 @@ VKSCRIPT;
             }
 
         } catch (\Throwable $th) {
-            Log::channel('vk-images')->error('Ошибка при загрузке изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
+            Log::channel('vk-products')->error('Ошибка при загрузке изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
 
             if (VkApiErrorInspector::isFlood($th)) {
                 throw $th;

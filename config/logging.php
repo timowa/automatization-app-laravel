@@ -10,6 +10,19 @@ $jsonTap = static fn (string $channel): array => [
     'tap' => [ConfigureStructuredLogging::class.':'.$channel],
 ];
 
+$socialChannels = [];
+$paths = json_decode(file_get_contents(__DIR__.'/social-log-paths.json'), true, flags: JSON_THROW_ON_ERROR);
+foreach ($paths as $channel => $directory) {
+    $socialChannels[$channel] = [
+        'driver' => 'daily',
+        'path' => storage_path("logs/{$directory}/error.log"),
+        'level' => 'warning',
+        'days' => 7,
+        'replace_placeholders' => true,
+        ...$jsonTap($channel),
+    ];
+}
+
 return [
     'default' => env('LOG_CHANNEL', 'stack'),
 
@@ -45,122 +58,7 @@ return [
             ...$jsonTap('daily'),
         ],
 
-        'vk' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/posts/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('vk'),
-        ],
-
-        'vk-reposts' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/reposts/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('vk-reposts'),
-        ],
-
-        'vk-products' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/products/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('vk-products'),
-        ],
-
-        'vk-sync' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/sync/error.log'),
-            'level' => 'info',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('vk-sync'),
-        ],
-
-        'vk-images' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/images/error.log'),
-            'level' => 'info',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('vk-images'),
-        ],
-
-        'check_tokens' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/tokens/error.log'),
-            'level' => 'info',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('check_tokens'),
-        ],
-
-        'stats' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/vk/stats/error.log'),
-            'level' => 'info',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('stats'),
-        ],
-
-        'ok' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/posts/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok'),
-        ],
-
-        'ok-images' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/images/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok-images'),
-        ],
-
-        'ok-reposts' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/reposts/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok-reposts'),
-        ],
-
-        'ok-products' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/products/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok-products'),
-        ],
-
-        'ok-stories' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/Stories/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok-stories'),
-        ],
-
-        'ok-auth' => [
-            'driver' => 'daily',
-            'path' => storage_path('logs/ok/auth/error.log'),
-            'level' => 'warning',
-            'days' => 7,
-            'replace_placeholders' => true,
-            ...$jsonTap('ok-auth'),
-        ],
+        ...$socialChannels,
 
         'posting' => [
             'driver' => 'daily',

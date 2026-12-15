@@ -19,7 +19,7 @@ Fillable: `name`, `phone`.
 - `okAccount()` — HasOne `OkAccount`.
 - `offers()` — HasMany `Offer`.
 - `setting()` — HasOne `Setting`.
-- `welcomeCards()` / заявки — см. [friend-request-welcome.md](friend-request-welcome.md).
+- `vkFriends()` и `vkFriendRequests()` — друзья и [заявки в друзья](friend-request-welcome.md).
 
 Разрешения на автопубликацию хранятся отдельно в `agent_posting_channels` (пара `agent_id`, `channel` и флаг `enabled`).
 
@@ -113,7 +113,7 @@ Fillable: `offer_id`, `post_id`, `owner_id`, `task_id`.
 
 **Файл:** `app/Models/ChannelGroup.php`
 
-Таблица `channel_groups`. Без timestamps. Хранит внешний ID группы (`group_id`, BIGINT), город (`city`) и площадку (`channel`, enum `PostingChannel`). Индекс по `(channel, city)` используется при подборе групп. При миграции из `vk_groups` существующие записи получают канал `vk`.
+Таблица `channel_groups` хранит площадку (`channel`, `PostingChannel`), ID группы (`group_id`, BIGINT) и город (`city`). Пара `(channel, group_id)` уникальна. Для подбора групп используется индекс по площадке и городу.
 
 ### OkAccount
 
@@ -182,18 +182,14 @@ Cast: `datetime` → datetime.
 ## Диаграмма связей
 
 ```
-Agent ──< Offer ──< VkWallPost
-   │       │         
-   ├─VkUser │         
-   ├─Setting ──> AgentWelcomeCard
-   └─AgentVkFriendRequest
-           │         
-       Publication ──< PublicationTask
-           │                │
-           │                └──> VkProduct
-           │                └──> VkLoopStory
-           │
-       ChannelGroup (справочник групп ВК и ОК)
-       
-VkWallPost ──< VkPostStat
+Agent
+   ├── VkUser
+   ├── OkAccount
+   ├── Setting ──> AgentWelcomeCard
+   ├──< AgentVkFriendRequest
+   └──< Offer
+          ├──< VkWallPost ──< VkPostStat
+          └──< Publication ──< PublicationTask
+                                  ├──< VkProduct
+                                  └──< VkLoopStory
 ```

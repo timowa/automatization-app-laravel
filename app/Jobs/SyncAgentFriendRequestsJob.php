@@ -64,7 +64,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
             Log::channel('job')->warning('Ошибка синхронизации заявок в друзья', [
                 'agent_id' => $this->agentId,
             ]);
-            Log::channel('vk')->error($e->getMessage(), [
+            Log::channel('vk-sync')->error($e->getMessage(), [
                 'agent_id' => $this->agentId,
                 'context' => 'friends.getRequests',
             ]);
