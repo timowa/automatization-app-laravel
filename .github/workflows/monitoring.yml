@@ -52,6 +52,11 @@ jobs:
               docker ps --format '{{.Names}}' | grep -E '^vk19-|^automatization-app-|monitoring|cadvisor|node.exporter|alloy|loki' || true
               df -h "$HOME" "$app" /var/lib/docker 2>/dev/null || df -h "$HOME" "$app"
               free -m
+              if test -w "$HOME/.ssh"; then echo 'User SSH directory writable'; fi
+              if test -w "$HOME/.ssh/authorized_keys"; then echo 'User authorized_keys writable'; fi
+              if test -d /etc/ssh/sshd_config.d; then echo 'OpenSSH config directory present'; fi
+              if sudo -n true 2>/dev/null; then echo 'Passwordless sudo available'; else echo 'No passwordless sudo'; fi
+              if id vk19-metrics >/dev/null 2>&1; then echo 'Account vk19-metrics already exists'; fi
               for dir in "$HOME" /opt/automatization-app "$app" "$app/storage" "$app/storage/logs" "$app/storage/app/private"; do
                 if test -w "$dir"; then echo "$dir writable"; else echo "$dir not writable"; fi
               done
