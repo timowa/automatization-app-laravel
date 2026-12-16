@@ -52,7 +52,20 @@ jobs:
               docker ps --format '{{.Names}}' | grep -E '^vk19-|^automatization-app-|monitoring|cadvisor|node.exporter|alloy|loki' || true
               df -h "$HOME" "$app" /var/lib/docker 2>/dev/null || df -h "$HOME" "$app"
               free -m
-              test -w "$HOME" && echo 'Home writable'
+              for dir in "$HOME" /opt/automatization-app "$app" "$app/storage" "$app/storage/logs" "$app/storage/app/private"; do
+                if test -w "$dir"; then echo "$dir writable"; else echo "$dir not writable"; fi
+              done
+              git -C "$app" rev-parse --short HEAD
+              docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Source}}{{end}}{{end}}' vk19-app
+              docker exec -u www-data vk19-app php -r '
+                require "vendor/autoload.php";
+                $app = require "bootstrap/app.php";
+                $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                echo "Monitoring configured: ", config("metrics.token") ? "yes" : "no", PHP_EOL;
+                echo "Log root writable: ", is_writable(storage_path("logs")) ? "yes" : "no", PHP_EOL;
+                echo "Monitoring log directory: ", dirname(config("logging.channels.monitoring.path") ?? ""), PHP_EOL;
+              '
+              for tool in curl python3 tar; do command -v "$tool" || true; done
               if test -d "$VK19_LOG_DIR"; then
                 stat -c 'Log directory mode=%a owner=%u:%g' "$VK19_LOG_DIR"
                 find "$VK19_LOG_DIR" -maxdepth 1 -name 'events-*.log' -type f -printf '%m %u:%g %s bytes\n' | head -10
