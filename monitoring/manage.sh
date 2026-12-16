@@ -3,7 +3,6 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 : "${VK19_LOG_DIR:?Set VK19_LOG_DIR}"
-export DOCKER_GID="$(stat -c %g /var/run/docker.sock)"
 export LOG_GID="$(docker exec -u www-data vk19-app id -g)"
 
 compose() {
