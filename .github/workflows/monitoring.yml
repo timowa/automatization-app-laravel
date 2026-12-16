@@ -1,0 +1,65 @@
+name: VK19 monitoring
+run-name: VK19 monitoring / ${{ inputs.operation }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Действие на сервере мониторинга
+        type: choice
+        required: true
+        default: inspect
+        options: [inspect]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vk19-monitoring-production
+  cancel-in-progress: false
+
+jobs:
+  monitoring:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Проверить сервер или развернуть отдельный проект мониторинга
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SSH_PASSWORD"
+          case "$OPERATION" in inspect) ;; *) exit 2 ;; esac
+          export SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$RUNNER_TEMP/askpass"
+          printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$SSH_PASSWORD"' > "$SSH_ASKPASS"
+          chmod 700 "$SSH_ASKPASS"
+          echo '24it.biz ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDl8S9MIO1/MoVOsGtDXErgadCoaL4+mBX1O9ou5bhT/' > "$RUNNER_TEMP/known_hosts"
+          ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=15 \
+            sftpuser@24it.biz "bash -se -- $OPERATION $GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          app=/opt/automatization-app/automatization-app-laravel
+          root="$HOME/.local/share/vk19-monitoring"
+          export VK19_LOG_DIR="$app/storage/logs/monitoring"
+          case "$1" in
+            inspect)
+              docker compose version
+              docker info --format 'Docker {{.ServerVersion}} / cgroup {{.CgroupVersion}} / {{.DockerRootDir}} / {{.Architecture}}'
+              docker ps --format '{{.Names}}' | grep -E '^vk19-|^automatization-app-|monitoring|cadvisor|node.exporter|alloy|loki' || true
+              df -h "$HOME" "$app" /var/lib/docker 2>/dev/null || df -h "$HOME" "$app"
+              free -m
+              test -w "$HOME" && echo 'Home writable'
+              if test -d "$VK19_LOG_DIR"; then
+                stat -c 'Log directory mode=%a owner=%u:%g' "$VK19_LOG_DIR"
+                find "$VK19_LOG_DIR" -maxdepth 1 -name 'events-*.log' -type f -printf '%m %u:%g %s bytes\n' | head -10
+              else
+                echo 'Monitoring log directory is absent'
+              fi
+              ss -ltn | awk '$4 ~ /:(19100|18080|13100)$/ {print "Port in use:",$4}'
+              ;;
+          esac
+          REMOTE
