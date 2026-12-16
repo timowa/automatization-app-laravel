@@ -9,7 +9,11 @@ on:
         type: choice
         required: true
         default: inspect
-        options: [inspect, deploy, check]
+        options: [inspect, deploy, check, grant, revoke]
+      collector_public_key:
+        description: Только поле Base64 публичного ключа Ed25519 для grant или revoke
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -28,19 +32,24 @@ jobs:
         shell: bash
         env:
           OPERATION: ${{ inputs.operation }}
+          PUBLIC_KEY: ${{ inputs.collector_public_key }}
           SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           test -n "$SSH_PASSWORD"
-          case "$OPERATION" in inspect|deploy|check) ;; *) exit 2 ;; esac
+          case "$OPERATION" in
+            inspect|deploy|check) PUBLIC_KEY=unused ;;
+            grant|revoke) [[ "$PUBLIC_KEY" =~ ^AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$ ]] ;;
+            *) exit 2 ;;
+          esac
           export SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$RUNNER_TEMP/askpass"
           printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$SSH_PASSWORD"' > "$SSH_ASKPASS"
           chmod 700 "$SSH_ASKPASS"
           echo '24it.biz ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDl8S9MIO1/MoVOsGtDXErgadCoaL4+mBX1O9ou5bhT/' > "$RUNNER_TEMP/known_hosts"
           ssh -T -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
             -o PreferredAuthentications=password -o NumberOfPasswordPrompts=1 -o ConnectTimeout=15 \
-            sftpuser@24it.biz "bash -se -- $OPERATION $GITHUB_SHA" <<'REMOTE'
+            sftpuser@24it.biz "bash -se -- $OPERATION $GITHUB_SHA $PUBLIC_KEY" <<'REMOTE'
           set -euo pipefail
           app=/opt/automatization-app/automatization-app-laravel
           root="$app/storage/app/private/vk19-monitoring"
@@ -52,11 +61,6 @@ jobs:
               docker ps --format '{{.Names}}' | grep -E '^vk19-|^automatization-app-|monitoring|cadvisor|node.exporter|alloy|loki' || true
               df -h "$HOME" "$app" /var/lib/docker 2>/dev/null || df -h "$HOME" "$app"
               free -m
-              if test -w "$HOME/.ssh"; then echo 'User SSH directory writable'; fi
-              if test -w "$HOME/.ssh/authorized_keys"; then echo 'User authorized_keys writable'; fi
-              if test -d /etc/ssh/sshd_config.d; then echo 'OpenSSH config directory present'; fi
-              if sudo -n true 2>/dev/null; then echo 'Passwordless sudo available'; else echo 'No passwordless sudo'; fi
-              if id vk19-metrics >/dev/null 2>&1; then echo 'Account vk19-metrics already exists'; fi
               for dir in "$HOME" /opt/automatization-app "$app" "$app/storage" "$app/storage/logs" "$app/storage/app/private"; do
                 if test -w "$dir"; then echo "$dir writable"; else echo "$dir not writable"; fi
               done
@@ -78,6 +82,11 @@ jobs:
                 echo 'Monitoring log directory is absent'
               fi
               ss -ltn | awk '$4 ~ /:(19100|18080|13100)$/ {print "Port in use:",$4}'
+              ;;
+            grant|revoke)
+              git -C "$app" fetch --no-tags --no-write-fetch-head origin master
+              test "$(git -C "$app" rev-parse origin/master)" = "$2"
+              git -C "$app" show "$2:monitoring/ssh/access.sh" | bash -se -- "$1" "$2" "$app" "$3"
               ;;
             deploy)
               umask 022
