@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Logging\OperationContext;
 use App\Services\ChangelogService;
+use App\Services\Monitoring\PublicationObserver;
 use App\Services\Ok\AgentOkAuthorization;
 use GuzzleHttp\Client;
 use Illuminate\Support\Facades\View;
@@ -31,6 +32,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->app->make(OperationContext::class)->registerRuntimeListeners();
+
+        if (config('metrics.token', '') !== '') {
+            PublicationObserver::register();
+        }
 
         View::composer('layout', function ($view): void {
             $changelog = app(ChangelogService::class);

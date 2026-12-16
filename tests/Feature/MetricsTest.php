@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Enums\PublicationTaskStatus;
+use App\Jobs\UploadVkImagesJob;
+use App\Models\Agent;
+use App\Models\PublicationTask;
+use App\Models\VkUser;
+use App\Services\Monitoring\PublicationObserver;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+final class MetricsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $path;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->path = storage_path('framework/testing/metrics-'.bin2hex(random_bytes(6)));
+        File::ensureDirectoryExists($this->path);
+        if (! is_string(config('metrics.token')) || trim(config('metrics.token')) === '') {
+            PublicationObserver::register();
+        }
+        config([
+            'app.api_key' => 'webhook-secret',
+            'metrics.token' => 'metrics-secret',
+            'metrics.stuck_seconds' => 600,
+            'metrics.counters' => $this->path.'/counters.json',
+            'logging.channels.monitoring.driver' => 'single',
+            'logging.channels.monitoring.path' => $this->path.'/events.log',
+        ]);
+    }
+
+    protected function tearDown(): void
+    {
+        File::deleteDirectory($this->path);
+        parent::tearDown();
+    }
+
+    public function test_access_requires_a_dedicated_bearer_secret_and_never_starts_a_session(): void
+    {
+        $this->get('/metriks')->assertUnauthorized()->assertContent('');
+        $this->get('/metriks?token=metrics-secret')->assertUnauthorized();
+        $this->withToken('webhook-secret')->get('/metriks')->assertUnauthorized();
+        $this->withToken('metrics-secret')->get('/metriks')
+            ->assertOk()->assertHeaderMissing('Set-Cookie')
+            ->assertHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+            ->assertSee('vk19_storage_size_bytes', false)
+            ->assertSee('vk19_collector_up{collector="server"} 1', false)
+            ->assertSee('vk19_queue_oldest_ready_seconds 0', false)
+            ->assertSee('vk19_webhook_duplicate_ratio 0', false);
+        config(['metrics.token' => '']);
+        $this->get('/metriks')->assertNotFound();
+        $this->postJson('/offer', [])->assertUnauthorized();
+        $this->assertSame([], File::files($this->path));
+    }
+
+    public function test_queue_and_task_snapshots_are_read_only_and_have_bounded_labels(): void
+    {
+        $this->freezeTime();
+        $now = now()->timestamp;
+        foreach ([[null, -30], [null, 100], [$now - 300, -400], [$now, -10]] as [$reserved, $offset]) {
+            DB::table('jobs')->insert([
+                'queue' => 'private-queue', 'payload' => 'private-payload', 'attempts' => 0,
+                'reserved_at' => $reserved, 'available_at' => $now + $offset, 'created_at' => $now - 500,
+            ]);
+        }
+        DB::table('failed_jobs')->insert([
+            'uuid' => 'job-uuid', 'connection' => 'database', 'queue' => 'default',
+            'payload' => 'private-payload', 'exception' => 'private-exception',
+        ]);
+        config(['queue.connections.database.retry_after' => 210]);
+        foreach (PublicationTaskStatus::cases() as $status) {
+            PublicationTask::factory()->withStatus($status)->create([
+                'updated_at' => now()->subMinutes(11), 'error' => 'private-error',
+            ]);
+        }
+        $recent = PublicationTask::factory()->withStatus(PublicationTaskStatus::PROCESSING)->create();
+        DB::table('publication_tasks')->where('id', $recent->id)->update(['type' => 'private-type']);
+
+        DB::enableQueryLog();
+        $text = $this->withToken('metrics-secret')->get('/metriks')->assertOk()->getContent();
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select ', strtolower($query['query']));
+        }
+        $this->assertStringEndsWith("\n", $text);
+        $this->assertStringNotContainsString('private-', $text);
+        foreach ([
+            'queue_jobs{state="ready"} 1',
+            'queue_jobs{state="delayed"} 1',
+            'queue_jobs{state="reserved"} 2',
+            'queue_expired_reservations 1',
+            'queue_oldest_ready_seconds 30',
+            'queue_failed_jobs 1',
+            'stuck_tasks{type="vk_post"} 1',
+            'stuck_tasks{type="other"} 0',
+            'publication_tasks{type="other",status="processing"} 1',
+        ] as $sample) {
+            $this->assertStringContainsString("vk19_$sample\n", $text);
+        }
+        foreach (PublicationTaskStatus::cases() as $status) {
+            $this->assertStringContainsString('vk19_publication_tasks{type="vk_post",status="'.$status->value.'"} 1', $text);
+        }
+    }
+
+    public function test_webhook_journal_links_requests_and_results_without_exporting_private_fields(): void
+    {
+        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
+        DB::table('agent_posting_channels')->insert(['agent_id' => $agent->id, 'channel' => 'ok', 'enabled' => true]);
+        Queue::fake([UploadVkImagesJob::class]);
+        $item = [
+            'id' => 7, 'code' => '217-100', 'price' => 695000, 'stage' => 3, 'status' => 'актив',
+            'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/private-url',
+            'agent' => ['phone' => '+79953742476', 'name' => 'private-name'],
+            'location' => ['city' => 'Кызыл', 'address' => 'private-address'],
+            'token' => 'private-token', 'photos' => [],
+        ];
+        $this->withToken('metrics-secret')->postJson('/offer', ['offers' => [['code' => 'private-code']]])->assertUnauthorized();
+        $this->withToken('webhook-secret')->postJson('/offer', ['offers' => []])->assertUnprocessable();
+        $this->withHeader('X-Request-Id', 'sample-1234')
+            ->postJson('/offer', ['offers' => [$item, $item]])
+            ->assertOk()->assertContent('OK')->assertHeader('X-Request-Id', 'sample-1234');
+        $this->assertDatabaseCount('offers', 2);
+        $this->assertDatabaseCount('publications', 2);
+        Queue::assertPushed(UploadVkImagesJob::class, 1);
+        $task = PublicationTask::firstOrFail();
+        $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => 'private-error']);
+
+        $log = File::get($this->path.'/events.log');
+        $events = collect(explode("\n", trim($log)))->map(fn (string $line) => json_decode($line, true, flags: JSON_THROW_ON_ERROR));
+        $this->assertSame([401, 422, 200], $events->where('event_name', 'webhook.response')->pluck('http_status')->all());
+        $request = $events->where('request_id', 'sample-1234');
+        $publications = $request->where('event_name', 'publication.created')->pluck('context', 'context.channel');
+        $this->assertSame('tasks', $publications['vk']['state']);
+        $this->assertSame('sale', $publications['vk']['scenario']);
+        $this->assertSame('skipped', $publications['ok']['state']);
+        $this->assertNull($publications['ok']['scenario']);
+        $this->assertNotNull($request->firstWhere('event_name', 'publication.task'));
+        $this->assertSame('failed', $events->last()['context']['status']);
+        $offers = $request->where('event_name', 'webhook.offer')->pluck('context');
+        $this->assertSame(['accepted', 'duplicate'], $offers->pluck('result')->all());
+        foreach (['code', 'price', 'category', 'stage', 'status'] as $field) {
+            $this->assertEquals($item[$field], $offers[0][$field]);
+        }
+        $this->assertSame('Кызыл', $offers[0]['city']);
+        $text = $this->withToken('metrics-secret')->get('/metriks')->assertOk()->getContent();
+        $this->assertStringContainsString('vk19_webhook_requests_total{class="4xx"} 2', $text);
+        $this->assertStringContainsString('vk19_webhook_requests_total{class="2xx"} 1', $text);
+        $this->assertStringContainsString('vk19_webhook_offers_total{result="duplicate"} 1', $text);
+        $this->assertStringContainsString('vk19_webhook_duplicate_ratio 0.5', $text);
+        foreach (['private-', '79953742476', 'webhook-secret', 'metrics-secret'] as $secret) {
+            $this->assertStringNotContainsString($secret, $log.$text);
+        }
+        foreach (['217-100', 'sample-1234', 'Кызыл'] as $field) {
+            $this->assertStringNotContainsString($field, $text);
+        }
+    }
+
+    public function test_broken_collectors_do_not_break_webhook_or_hide_other_metrics(): void
+    {
+        config(['queue.connections.database.table' => 'missing_queue']);
+        File::put(config('metrics.counters'), '{');
+        $this->withToken('webhook-secret')->postJson('/offer', [])->assertUnprocessable();
+        $this->postJson('/offer', ['offers' => [[
+            'id' => 8, 'code' => '217-101', 'price' => 695000, 'stage' => 3, 'status' => 'актив',
+            'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/8',
+            'agent' => ['phone' => '+70000000000'],
+            'location' => ['city' => 'Кызыл', 'address' => 'private-address'],
+        ]]])->assertOk()->assertContent('OK');
+        $this->assertDatabaseCount('offers', 1);
+        $this->assertDatabaseCount('publications', 0);
+        $this->assertStringContainsString('"result":"skipped"', File::get($this->path.'/events.log'));
+        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_collector_up{collector="queue"} 0', false)
+            ->assertSee('vk19_collector_up{collector="webhooks"} 0', false)
+            ->assertSee('vk19_collector_up{collector="tasks"} 1', false)
+            ->assertSee('vk19_storage_free_bytes', false)
+            ->assertDontSee('missing_queue')->assertDontSee('SQLSTATE');
+    }
+}

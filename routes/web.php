@@ -13,9 +13,10 @@ use App\Http\Controllers\StatController;
 use App\Http\Middleware\AdminAuthMiddleware;
 use App\Http\Middleware\ApiKeyMiddleware;
 use App\Http\Middleware\HandleOkCallbackOnHome;
+use App\Http\Middleware\MonitorWebhook;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/offer', [OfferController::class, 'offer'])->middleware(ApiKeyMiddleware::class);
+Route::post('/offer', [OfferController::class, 'offer'])->middleware([MonitorWebhook::class, ApiKeyMiddleware::class]);
 Route::get('/api/get-stats', [StatController::class, 'getStats'])->middleware(ApiKeyMiddleware::class);
 
 Route::get('/login', [AuthController::class, 'loginForm'])->name('login.form');

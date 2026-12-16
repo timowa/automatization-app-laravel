@@ -68,6 +68,15 @@ return [
             ...$jsonTap('posting'),
         ],
 
+        'monitoring' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/monitoring/events.log'),
+            'level' => 'info',
+            'days' => 7,
+            'locking' => true,
+            ...$jsonTap('monitoring'),
+        ],
+
         'job' => [
             'driver' => 'daily',
             'path' => storage_path('logs/job.log'),

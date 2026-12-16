@@ -22,6 +22,7 @@
 | [console-commands.md](console-commands.md) | Artisan-команды |
 | [helpers.md](helpers.md) | Вспомогательные классы, функции, трейты, исключения |
 | [logging.md](logging.md) | Структурированные журналы и сборщик для разбора ошибок |
+| [monitoring-agent-prompt.md](monitoring-agent-prompt.md) | Подключение `GET /metriks` и задание агенту для настройки Prometheus, Grafana и Loki |
 
 ## Общий поток
 
