@@ -9,7 +9,7 @@ on:
         type: choice
         required: true
         default: inspect
-        options: [inspect]
+        options: [inspect, deploy, check]
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           umask 077
           test -n "$SSH_PASSWORD"
-          case "$OPERATION" in inspect) ;; *) exit 2 ;; esac
+          case "$OPERATION" in inspect|deploy|check) ;; *) exit 2 ;; esac
           export SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$RUNNER_TEMP/askpass"
           printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$SSH_PASSWORD"' > "$SSH_ASKPASS"
           chmod 700 "$SSH_ASKPASS"
@@ -43,7 +43,7 @@ jobs:
             sftpuser@24it.biz "bash -se -- $OPERATION $GITHUB_SHA" <<'REMOTE'
           set -euo pipefail
           app=/opt/automatization-app/automatization-app-laravel
-          root="$HOME/.local/share/vk19-monitoring"
+          root="$app/storage/app/private/vk19-monitoring"
           export VK19_LOG_DIR="$app/storage/logs/monitoring"
           case "$1" in
             inspect)
@@ -73,6 +73,21 @@ jobs:
                 echo 'Monitoring log directory is absent'
               fi
               ss -ltn | awk '$4 ~ /:(19100|18080|13100)$/ {print "Port in use:",$4}'
+              ;;
+            deploy)
+              umask 022
+              git -C "$app" fetch --no-tags --no-write-fetch-head origin master
+              test "$(git -C "$app" rev-parse origin/master)" = "$2"
+              release="$root/releases/$2"
+              mkdir -p "$release"
+              git -C "$app" archive "$2" monitoring | tar -x -C "$release" --strip-components=1
+              cd "$release"
+              bash manage.sh deploy
+              ln -sfn "$release" "$root/current"
+              ;;
+            check)
+              cd "$root/current"
+              bash manage.sh check
               ;;
           esac
           REMOTE

@@ -1,0 +1,117 @@
+name: vk19-monitoring
+
+x-base: &base
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+    options: {max-size: "5m", max-file: "3"}
+
+services:
+  node:
+    <<: *base
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    network_mode: host
+    pid: host
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 96m
+    cpus: 0.30
+    volumes:
+      - /:/host:ro,rslave
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:19100
+      - --web.disable-exporter-metrics
+
+  # Сокет доступен только прокси. У cAdvisor нет прямого доступа к Docker API.
+  docker-reader:
+    <<: *base
+    image: nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    networks: [engine]
+    user: "101:${DOCKER_GID:-0}"
+    entrypoint: [nginx, -g, "daemon off;"]
+    read_only: true
+    tmpfs: [/tmp:size=8m]
+    cap_drop: [ALL]
+    mem_limit: 32m
+    cpus: 0.10
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./docker-reader.conf:/etc/nginx/nginx.conf:ro
+
+  cadvisor:
+    <<: *base
+    image: ghcr.io/google/cadvisor:0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916
+    depends_on: [docker-reader]
+    networks: [engine, scrape]
+    ports: ["127.0.0.1:18080:8080"]
+    cgroup: host
+    read_only: true
+    tmpfs: [/tmp:size=8m]
+    mem_limit: 224m
+    cpus: 0.40
+    volumes:
+      - /sys:/sys:ro
+      - /proc:/rootfs/proc:ro
+    command:
+      - --docker=tcp://docker-reader:2375
+      - --docker_only=true
+      - --store_container_labels=false
+      - --disable_root_cgroup_stats=true
+      - --enable_metrics=cpu,memory,network,diskIO
+      - --housekeeping_interval=15s
+      - --max_housekeeping_interval=30s
+      - --storage_duration=2m
+
+  loki:
+    <<: *base
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    networks: [logs, query]
+    ports: ["127.0.0.1:13100:3100"]
+    command: [-config.file=/etc/loki/vk19.yaml]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 0.60
+    environment:
+      GOMEMLIMIT: 384MiB
+      GOMAXPROCS: "2"
+    volumes:
+      - ./loki.yaml:/etc/loki/vk19.yaml:ro
+      - loki-data:/loki
+
+  alloy:
+    <<: *base
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    depends_on: [loki]
+    user: "473:473"
+    group_add: ["${LOG_GID:-33}"]
+    networks: [logs]
+    command: [run, --disable-reporting, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
+    cap_drop: [ALL]
+    mem_limit: 192m
+    cpus: 0.30
+    environment:
+      GOMEMLIMIT: 140MiB
+      GOMAXPROCS: "2"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy
+      - type: bind
+        source: ${VK19_LOG_DIR:?Set VK19_LOG_DIR to the Laravel monitoring directory}
+        target: /events
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  loki-data:
+  alloy-data:
+
+networks:
+  engine:
+    internal: true
+  logs:
+    internal: true
+  scrape: {}
+  query: {}

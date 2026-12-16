@@ -1,0 +1,57 @@
+logging {
+  level = "warn"
+}
+
+local.file_match "vk19" {
+  path_targets = [{
+    __path__    = "/events/events-*.log",
+    job         = "vk19-monitoring",
+    environment = "production",
+    host        = "vk19",
+  }]
+  sync_period = "5s"
+}
+
+loki.source.file "vk19" {
+  targets    = local.file_match.vk19.targets
+  forward_to = [loki.process.vk19.receiver]
+}
+
+loki.process "vk19" {
+  stage.json {
+    expressions = {
+      timestamp = "timestamp",
+      channel   = "log_channel",
+      event     = "event_name",
+    }
+    drop_malformed = true
+  }
+  stage.labels {
+    values = {
+      channel = "",
+      event   = "",
+    }
+  }
+  stage.match {
+    selector = "{job=\"vk19-monitoring\",channel!=\"monitoring\"}"
+    action   = "drop"
+  }
+  stage.match {
+    selector = "{job=\"vk19-monitoring\",event!~\"webhook[.](offer|response)|publication[.](created|task)|offer[.]skipped|monitoring[.]probe\"}"
+    action   = "drop"
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  stage.label_keep {
+    values = ["job", "environment", "host"]
+  }
+  forward_to = [loki.write.vk19.receiver]
+}
+
+loki.write "vk19" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
