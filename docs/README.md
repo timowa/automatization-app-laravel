@@ -23,6 +23,8 @@
 | [helpers.md](helpers.md) | Вспомогательные классы, функции, трейты, исключения |
 | [logging.md](logging.md) | Структурированные журналы и сборщик для разбора ошибок |
 | [monitoring-agent-prompt.md](monitoring-agent-prompt.md) | Подключение `GET /metriks` и задание агенту для настройки Prometheus, Grafana и Loki |
+| [monitoring-integration-prompt.md](monitoring-integration-prompt.md) | Подключение серверных Node Exporter, cAdvisor и Loki к работающему локальному сборщику |
+| [Серверный мониторинг](../monitoring/README.md) | Ручное развёртывание, контроль доставки событий и откат |
 
 ## Общий поток
 
