@@ -76,6 +76,21 @@ it('separates missing planned tasks, unconfirmed sends, failed ancestors and act
         ->and(array_column($report['review'][0]['issues'], 'blocked_by'))->toContain($failed->id);
 });
 
+it('counts only recorded plans with the expected actions as complete', function (): void {
+    $post = PublicationTask::factory()->for($this->pub)->withStatus(Status::SUCCESS)->create(['action_key' => 'post']);
+    VkWallPost::factory()->forOffer($this->offer->id)->forTask($post->id)->create();
+    $audit = function (): array {
+        Artisan::call('posting:audit', ['--json' => true]);
+
+        return json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR)['totals'];
+    };
+    expect($audit())->toMatchArray(['complete' => 0, 'legacy_confirmed' => 1, 'confirmed' => 1]);
+    $this->pub->update(['metadata' => ['expected_actions' => ['story']]]);
+    expect($audit())->toMatchArray(['complete' => 0, 'legacy_confirmed' => 0, 'required' => 2]);
+    $this->pub->update(['metadata' => ['expected_actions' => ['post']]]);
+    expect($audit())->toMatchArray(['complete' => 1, 'legacy_confirmed' => 0, 'required' => 1]);
+});
+
 it('records action keys at planning time and filters publication dates inclusively', function (): void {
     $this->withToken(config('app.api_key'));
     Queue::fake([UploadVkImagesJob::class]);

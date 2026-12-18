@@ -35,7 +35,7 @@ final class AuditPublicationsCommand extends Command
             $this->option('agent') ? (int) $this->option('agent') : null,
             $this->option('publication') ? (int) $this->option('publication') : null,
         );
-        $totals = ['publications' => 0, 'complete' => 0, 'without_plan_snapshot' => 0,
+        $totals = ['publications' => 0, 'complete' => 0, 'legacy_confirmed' => 0, 'without_plan_snapshot' => 0,
             'required' => 0, 'confirmed' => 0, 'skipped' => 0, 'cancelled' => 0];
         $review = [];
         foreach ($rows as $row) {
@@ -45,7 +45,7 @@ final class AuditPublicationsCommand extends Command
                 $totals[$name] += $count;
             }
             if ($row['issues'] === [] && $row['counts']['required'] > 0 && ! $row['counts']['cancelled']) {
-                $totals['complete']++;
+                $totals[$row['plan_recorded'] ? 'complete' : 'legacy_confirmed']++;
             } else {
                 $review[] = $row;
             }
@@ -56,8 +56,10 @@ final class AuditPublicationsCommand extends Command
 
             return self::SUCCESS;
         }
-        $this->info("По базе полностью выполнено {$totals['complete']} из {$totals['publications']} публикаций.");
-        $this->line("Подтверждено действий {$totals['confirmed']} из {$totals['required']}. Без сохранённого плана — {$totals['without_plan_snapshot']} публикаций.");
+        $recorded = $totals['publications'] - $totals['without_plan_snapshot'];
+        $this->info("По базе полностью выполнено {$totals['complete']} из {$recorded} сохранённых планов.");
+        $this->line("Без плана — {$totals['without_plan_snapshot']} публикаций. Из них все известные действия подтверждены у {$totals['legacy_confirmed']}.");
+        $this->line("Всего подтверждено действий {$totals['confirmed']} из {$totals['required']}.");
         foreach ($review as $row) {
             $this->line("№{$row['publication_id']} · {$row['channel']} · снимок {$row['offer_id']} · актуальный {$row['latest_offer_id']} · агент {$row['agent_id']}");
             foreach ($row['issues'] as $issue) {

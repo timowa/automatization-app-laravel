@@ -68,9 +68,14 @@ final class TaskMetrics
 
     private function completion(PrometheusText $metrics): void
     {
-        $length = DB::getDriverName() === 'sqlite' ? 'json_array_length' : 'JSON_LENGTH';
+        $sqlite = DB::getDriverName() === 'sqlite';
+        $length = $sqlite ? 'json_array_length' : 'JSON_LENGTH';
+        $aggregate = $sqlite ? 'json_group_array' : 'JSON_ARRAYAGG';
+        $missing = $sqlite
+            ? "EXISTS (SELECT value FROM json_each(p.metadata, '$.expected_actions') EXCEPT SELECT value FROM json_each(t.action_keys))"
+            : "NOT JSON_CONTAINS(t.action_keys, JSON_EXTRACT(p.metadata, '$.expected_actions'))";
         $tasks = DB::table('publication_tasks')->groupBy('publication_id')
-            ->selectRaw("publication_id, COUNT(*) AS amount, COUNT(DISTINCT action_key) AS actions,
+            ->selectRaw("publication_id, COUNT(*) AS amount, {$aggregate}(action_key) AS action_keys,
                 SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
                 SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped,
                 SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled");
@@ -82,7 +87,7 @@ final class TaskMetrics
                 WHEN p.state <> 'tasks' OR t.amount IS NULL THEN 'incomplete'
                 WHEN t.cancelled > 0 THEN 'cancelled'
                 WHEN t.successes + t.skipped <> t.amount THEN 'incomplete'
-                WHEN {$length}(p.metadata, '$.expected_actions') <> t.actions THEN 'incomplete'
+                WHEN {$length}(p.metadata, '$.expected_actions') <> t.amount OR {$missing} THEN 'incomplete'
                 WHEN t.skipped = t.amount OR p.reason IS NOT NULL THEN 'skipped'
                 WHEN {$length}(p.metadata, '$.expected_actions') IS NULL THEN 'legacy'
                 ELSE 'complete' END AS outcome")

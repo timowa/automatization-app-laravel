@@ -131,8 +131,9 @@ final class MetricsTest extends TestCase
     {
         $full = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
         $partial = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
+        $wrong = Publication::factory()->create(['metadata' => ['expected_actions' => ['b']]]);
         $legacy = Publication::factory()->create();
-        foreach ([$full, $partial, $legacy] as $run) {
+        foreach ([$full, $partial, $wrong, $legacy] as $run) {
             PublicationTask::factory()->for($run)->withStatus(PublicationTaskStatus::SUCCESS)->create(['action_key' => 'a']);
         }
         PublicationTask::factory()->for($full)->withStatus(PublicationTaskStatus::SKIPPED)->create(['action_key' => 'b']);
@@ -141,7 +142,7 @@ final class MetricsTest extends TestCase
         Publication::factory()->create(['state' => 'planning_failed']);
         $this->withToken('metrics-secret')->get('/metriks')->assertOk()
             ->assertSee('vk19_publications{outcome="complete"} 1', false)
-            ->assertSee('vk19_publications{outcome="incomplete"} 2', false)
+            ->assertSee('vk19_publications{outcome="incomplete"} 3', false)
             ->assertSee('vk19_publications{outcome="legacy"} 1', false)
             ->assertSee('vk19_publications{outcome="skipped"} 1', false)
             ->assertSee('vk19_publications{outcome="cancelled"} 1', false);
