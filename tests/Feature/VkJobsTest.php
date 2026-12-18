@@ -661,7 +661,7 @@ class VkJobsTest extends TestCase
 
         $job = new EndVkLoopStoryJob($task->id);
 
-        $job->handle(...$this->jobDependencies());
+        $job->handle();
 
         $task = $task->fresh();
         $loopStory = $loopStory->fresh();

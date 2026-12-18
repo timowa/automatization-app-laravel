@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Enums\Deal;
-use App\Services\Posting\ChannelRegistry;
 use App\Exceptions\StoryPublicationSkippedException;
 use App\Exceptions\VkStoryNotSavedException;
+use App\Exceptions\VkStorySaveOutcomeUnknownException;
 use App\Helpers\VkApiErrorInspector;
 use App\Interfaces\VkStoriesTemplateInterface;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
+use App\Services\OfferSnapshots;
+use App\Services\Posting\ChannelRegistry;
 use App\Services\Vk\Stories\Templates\RentStoriesTemplate;
 use App\Services\Vk\Stories\Templates\SaleStoriesTemplate;
 use App\Services\Vk\Stories\VkStoriesContext;
@@ -52,6 +54,15 @@ class PublishLoopStoriesCommand extends Command
             try {
                 $offer = $loopStory->offer;
                 if (! $offer) {
+                    continue;
+                }
+
+                if (OfferSnapshots::archivedSince($offer)) {
+                    $loopStory->update(['is_active' => false]);
+                    Log::channel('job')->info('Повтор истории остановлен после переноса в архив', [
+                        'offer_id' => $offer->id,
+                    ]);
+
                     continue;
                 }
 
@@ -121,16 +132,18 @@ class PublishLoopStoriesCommand extends Command
 
                 $context = (new VkStoriesContextFactory)->getContext((int) $post->id);
                 $template = $this->resolveTemplate($context);
-                $image = (new VkStoriesGenerator)->generate($context, $template);
+                $image = app(VkStoriesGenerator::class)->generate($context, $template);
 
                 try {
-                    $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image);
+                    $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image, function () use ($loopStory, $offer): void {
+                        if (! $loopStory->refresh()->is_active || OfferSnapshots::archivedSince($offer)) {
+                            $loopStory->update(['is_active' => false]);
+                            throw new StoryPublicationSkippedException('Цикл историй уже остановлен');
+                        }
+                    });
 
                     if (! VkApiService::isStorySaveSuccessful($res)) {
-                        throw new VkStoryNotSavedException(
-                            'ВКонтакте не сохранил историю (count = 0). Ответ загрузки: '
-                            .json_encode($res, JSON_UNESCAPED_UNICODE)
-                        );
+                        throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0).');
                     }
                 } finally {
                     if (is_string($image) && $image !== '' && is_file($image)) {
@@ -148,7 +161,13 @@ class PublishLoopStoriesCommand extends Command
                     'post_id' => $post->id,
                 ]);
             } catch (\Throwable $e) {
-                if ($this->shouldStopLoop($e)) {
+                if ($e instanceof VkStorySaveOutcomeUnknownException) {
+                    $loopStory->update(['is_active' => false]);
+                    Log::channel('vk-stories')->warning($e->getMessage(), ['loop_story_id' => $loopStory->id]);
+                    Log::channel('job')->warning('Повтор истории приостановлен до проверки результата', [
+                        'loop_story_id' => $loopStory->id,
+                    ]);
+                } elseif ($this->shouldStopLoop($e)) {
                     $loopStory->update(['is_active' => false]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
                         'loop_story_id' => $loopStory->id,
@@ -156,6 +175,8 @@ class PublishLoopStoriesCommand extends Command
                     Log::channel('job')->warning('Повторная публикация истории остановлена: ссылка на фото недоступна', [
                         'loop_story_id' => $loopStory->id,
                     ]);
+                } elseif ($e instanceof StoryPublicationSkippedException && ! $loopStory->is_active) {
+                    continue;
                 } elseif ($this->shouldPostponeLoopRetry($e)) {
                     $loopStory->update(['last_published_at' => now()]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [

@@ -235,6 +235,7 @@
             <label class="block text-xs text-gray-500 mb-1">Статус</label>
             <select name="status" class="w-full border rounded px-2 py-1.5 text-sm">
                 <option value="">Все</option>
+                <option value="draft" @selected($filters['status'] === 'draft')>Черновик</option>
                 @foreach ($statuses as $status)
                     <option value="{{ $status->value }}" @selected((string) $filters['status'] === (string) $status->value)>
                         {{ $status->label() }}
@@ -305,33 +306,37 @@
                         $offer = $row['offer'];
                         $health = $row['health'];
                         $scenario = $row['scenario'];
-                        $offerStatus = $offer->status();
+                        $offerStatus = $row['currentStatus'];
                     @endphp
                     <tr class="offer-row align-top" data-offer-id="{{ $offer->id }}">
                         <td class="px-3 py-2">
                             <div class="offer-status flex flex-col items-start gap-1" data-status="{{ $health['status'] }}" data-offer-id="{{ $offer->id }}">
-                                <span
-                                    class="offer-status-icon {{ $health['status'] === 'processing' ? 'hidden' : '' }}"
-                                    data-tooltip="{{ $health['tooltip'] }}"
-                                >
-                                    @if ($health['status'] === 'ok')
-                                        <svg class="w-5 h-5 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                            <path d="M20 6L9 17l-5-5"/>
+                                @if ($offer->is_draft)
+                                    <span class="text-xs text-gray-500">{{ $health['tooltip'] }}</span>
+                                @else
+                                    <span
+                                        class="offer-status-icon {{ $health['status'] === 'processing' ? 'hidden' : '' }}"
+                                        data-tooltip="{{ $health['tooltip'] }}"
+                                    >
+                                        @if ($health['status'] === 'ok')
+                                            <svg class="w-5 h-5 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                                <path d="M20 6L9 17l-5-5"/>
+                                            </svg>
+                                        @else
+                                            <svg class="w-5 h-5 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                                <path d="M12 9v4"/>
+                                                <path d="M12 17h.01"/>
+                                                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                                            </svg>
+                                        @endif
+                                    </span>
+                                    <span class="offer-status-loader {{ $health['status'] === 'processing' ? '' : 'hidden' }}" data-tooltip="Задачи ещё выполняются">
+                                        <svg class="w-5 h-5 text-gray-500 animate-spin" viewBox="0 0 24 24" fill="none">
+                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
                                         </svg>
-                                    @else
-                                        <svg class="w-5 h-5 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                                            <path d="M12 9v4"/>
-                                            <path d="M12 17h.01"/>
-                                            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                                        </svg>
-                                    @endif
-                                </span>
-                                <span class="offer-status-loader {{ $health['status'] === 'processing' ? '' : 'hidden' }}" data-tooltip="Задачи ещё выполняются">
-                                    <svg class="w-5 h-5 text-gray-500 animate-spin" viewBox="0 0 24 24" fill="none">
-                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
-                                    </svg>
-                                </span>
+                                    </span>
+                                @endif
                                 <div class="offer-channel-results space-y-1 text-xs">
                                     @foreach ($row['channels'] as $channel)
                                         <div>
@@ -365,7 +370,9 @@
                         <td class="px-3 py-2">{{ $offer->id }}</td>
                         <td class="px-3 py-2">{{ $offer->offer_id ?? '—' }}</td>
                         <td class="px-3 py-2">
-                            @if ($offerStatus)
+                            @if ($offer->current_is_draft)
+                                <span class="offer-status-badge" style="background-color: #64748b">Черновик</span>
+                            @elseif ($offerStatus)
                                 <span class="offer-status-badge" style="background-color: {{ $offerStatus->badgeColor() }}">{{ $offerStatus->label() }}</span>
                             @else
                                 —
@@ -641,7 +648,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 headers: { 'Accept': 'application/json' },
             });
             const data = await response.json();
-            content.innerHTML = renderTasksHtml(data.tasks || []);
+            content.innerHTML = data.empty_message && !data.tasks?.length
+                ? `<span class="text-gray-500">${escapeAttr(data.empty_message)}</span>`
+                : renderTasksHtml(data.tasks || []);
         } catch (e) {
             content.innerHTML = '<span class="text-red-600">Не удалось загрузить задачи</span>';
         }

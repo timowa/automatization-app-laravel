@@ -232,9 +232,11 @@ ScenarioResolver → Scenario
 - `ArchiveStatusRule` — статус ARCHIVE.
 - `FirstArchiveRecordRule` — первая запись со статусом ARCHIVE по этому `code`.
 
-Задачи: `VK_POST`, `VK_REPOST`, `VK_STORY`, `VK_ARCHIVE_PRODUCT`, `VK_END_LOOP_STORY`.
+Задачи: `VK_UPLOAD_IMAGES`, `VK_POST`, `VK_REPOST`, `VK_ARCHIVE_PRODUCT`, `VK_END_LOOP_STORY`.
 
 Шаблон поста: `SoldTemplate`.
+
+В архивных сценариях «Продано», «Сдано» и «Отзыв» создание истории временно отключено до подготовки нового шаблона. `VK_END_LOOP_STORY` только выключает повторные публикации.
 
 **FirstArchiveRecordRule:** `app/Scenarios/SoldScenario/Rules/FirstArchiveRecordRule.php` — считает записи с тем же `code`, статусом ARCHIVE и `id < current.id`. Если 0 — правило выполнено.
 
@@ -248,7 +250,7 @@ ScenarioResolver → Scenario
 - `PreviousPublicationRule` — была публикация.
 - `ArchiveStatusRule` — статус ARCHIVE.
 
-Задачи: `VK_POST`, `VK_REPOST`, `VK_STORY`, `VK_ARCHIVE_PRODUCT`, `VK_END_LOOP_STORY`.
+Задачи: `VK_UPLOAD_IMAGES`, `VK_POST`, `VK_REPOST`, `VK_ARCHIVE_PRODUCT`, `VK_END_LOOP_STORY`.
 
 Шаблон поста: `FeedbackTemplate`.
 

@@ -18,7 +18,7 @@ final class VkApiErrorInspector
 
     public static function isFlood(Throwable $e): bool
     {
-        if ($e instanceof VKApiException && $e->getErrorCode() === 9) {
+        if ($e instanceof VKApiException && in_array($e->getErrorCode(), [6, 9], true)) {
             return true;
         }
 

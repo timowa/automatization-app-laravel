@@ -30,7 +30,7 @@ class FeedbackScenario extends Scenario
             PublicationTaskType::VK_POST,
 //            PublicationTaskType::VK_LIKE,
             PublicationTaskType::VK_REPOST,
-            PublicationTaskType::VK_STORY,
+            // PublicationTaskType::VK_STORY, // Вернуть после подготовки шаблона для архива.
             PublicationTaskType::VK_ARCHIVE_PRODUCT,
             PublicationTaskType::VK_END_LOOP_STORY,
         ];

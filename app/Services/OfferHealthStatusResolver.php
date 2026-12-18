@@ -16,6 +16,10 @@ final class OfferHealthStatusResolver
 
     public const STATUS_PROCESSING = 'processing';
 
+    public const STATUS_DRAFT = 'draft';
+
+    public const DRAFT_TOOLTIP = 'Ожидает фото или видео';
+
     public function __construct(
         private readonly PublicationTaskErrorPresenter $errorPresenter = new PublicationTaskErrorPresenter,
     ) {}
@@ -23,8 +27,16 @@ final class OfferHealthStatusResolver
     /**
      * @return array{status: string, tooltip: string, can_retry: bool}
      */
-    public function resolve(Offer $offer): array
+    public function resolve(Offer $offer, bool $hasNewerOffer = false): array
     {
+        if ($offer->is_draft) {
+            return [
+                'status' => self::STATUS_DRAFT,
+                'tooltip' => $hasNewerOffer ? 'Получена более свежая запись об объекте' : self::DRAFT_TOOLTIP,
+                'can_retry' => false,
+            ];
+        }
+
         $publications = $offer->publications;
         $tasks = $publications->flatMap(fn ($publication) => $publication->tasks);
 

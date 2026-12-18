@@ -7,6 +7,7 @@ namespace App\Services\Posting;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Models\PublicationTask;
+use App\Services\OfferSnapshots;
 use Illuminate\Support\Facades\Log;
 
 final class PostingTaskGate
@@ -17,6 +18,11 @@ final class PostingTaskGate
     {
         if ($task->type === PublicationTaskType::VK_END_LOOP_STORY) {
             return null;
+        }
+
+        if (in_array($task->type, [PublicationTaskType::VK_STORY, PublicationTaskType::VK_LOOP_STORY], true)
+            && ($offer = $task->publication?->offer) && OfferSnapshots::archivedSince($offer)) {
+            return 'Объект перенесён в архив. Публикация истории остановлена.';
         }
 
         return $this->channels->disabledReason($task->publication->channel, $task->publication?->offer?->agent);

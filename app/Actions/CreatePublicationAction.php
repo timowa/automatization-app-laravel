@@ -38,6 +38,15 @@ class CreatePublicationAction
             }
             $types = array_values(array_filter($scenario->tasks(),
                 fn ($type) => ! $internalOnly || $type === PublicationTaskType::VK_END_LOOP_STORY));
+            if (! empty($offer->payload['videos']) && ! $offer->images()->exists()) {
+                // Видео разрешает начать публикацию, но не заменяет фотографию для баннера или товара.
+                $types = array_filter($types, static fn (PublicationTaskType $type): bool => ! in_array($type, [
+                    PublicationTaskType::VK_UPLOAD_IMAGES,
+                    PublicationTaskType::VK_STORY,
+                    PublicationTaskType::VK_LOOP_STORY,
+                    PublicationTaskType::VK_CREATE_PRODUCT,
+                ], true));
+            }
             $actions = [];
             foreach ($types as $type) {
                 $parent = $this->dependenceInspector->inspect($type);

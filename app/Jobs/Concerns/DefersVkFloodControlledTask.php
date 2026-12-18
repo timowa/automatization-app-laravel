@@ -7,24 +7,15 @@ namespace App\Jobs\Concerns;
 use App\Enums\PublicationTaskStatus;
 use App\Helpers\VkApiErrorInspector;
 use App\Models\PublicationTask;
+use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 trait DefersVkFloodControlledTask
 {
-    protected function shouldHandleTask(PublicationTask $task): bool
-    {
-        if ($task->status === PublicationTaskStatus::QUEUED) {
-            return true;
-        }
-
-        return $this->floodAttempt > 0
-            && $task->status === PublicationTaskStatus::PROCESSING;
-    }
-
     protected function deferOnFlood(PublicationTask $task, Throwable $e): bool
     {
-        if (! VkApiErrorInspector::isFlood($e)) {
+        if ($task->status !== PublicationTaskStatus::PROCESSING || ! VkApiErrorInspector::isFlood($e)) {
             return false;
         }
 
@@ -37,9 +28,14 @@ trait DefersVkFloodControlledTask
             'attempt' => $this->floodAttempt + 1,
         ]);
 
-        self::dispatch($this->taskId, $this->floodAttempt + 1)
-            ->delay(now()->addSeconds(VkApiErrorInspector::FLOOD_RETRY_DELAY_SECONDS));
+        $this->scheduleRetry($task, $this->floodAttempt + 1, VkApiErrorInspector::FLOOD_RETRY_DELAY_SECONDS);
 
         return true;
+    }
+
+    protected function scheduleRetry(PublicationTask $task, int $attempt, int $delay): void
+    {
+        (new VkCreationAttempt($task))->markRetry($attempt);
+        self::dispatch($this->taskId, $attempt)->delay(now()->addSeconds($delay));
     }
 }

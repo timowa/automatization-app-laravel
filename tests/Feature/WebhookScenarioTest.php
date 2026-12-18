@@ -9,8 +9,6 @@ use App\Enums\OfferStatus;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Enums\ScenarioType;
-use App\Helpers\JobResolver;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\ArchiveVkProductJob;
 use App\Jobs\CreateVkCommentJob;
 use App\Jobs\CreateVkLikeJob;
@@ -29,7 +27,6 @@ use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
 use App\Models\VkUser;
-use App\Scenarios\TaskDispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -417,6 +414,8 @@ class WebhookScenarioTest extends TestCase
         $firstPublication = Publication::whereNotNull('scenario')->where('offer_id', $firstArchive->id)->first();
         $this->assertNotNull($firstPublication);
         $this->assertSame(ScenarioType::SOLD->value, $firstPublication->scenario->value);
+        $this->assertFalse($firstPublication->tasks()->where('type', PublicationTaskType::VK_STORY)->exists());
+        $this->assertTrue($firstPublication->tasks()->where('type', PublicationTaskType::VK_END_LOOP_STORY)->exists());
 
         // Другая цена, чтобы пройти анти-дубликат вебхука и создать вторую archive-запись.
         $this->postJson('/offer', $this->payload(['status' => 'архив', 'price' => 999_000]));
@@ -424,6 +423,8 @@ class WebhookScenarioTest extends TestCase
         $secondPublication = Publication::whereNotNull('scenario')->where('offer_id', $secondArchive->id)->first();
         $this->assertNotNull($secondPublication);
         $this->assertSame(ScenarioType::FEEDBACK->value, $secondPublication->scenario->value);
+        $this->assertFalse($secondPublication->tasks()->where('type', PublicationTaskType::VK_STORY)->exists());
+        $this->assertTrue($secondPublication->tasks()->where('type', PublicationTaskType::VK_END_LOOP_STORY)->exists());
     }
 
     public function test_duplicate_offer_is_saved_without_tasks(): void
@@ -593,7 +594,7 @@ class WebhookScenarioTest extends TestCase
         $this->assertSame(City::KYZYL, $offer->city());
     }
 
-    public function test_rent_out_creates_one_story_and_stops_loop_without_parent_task(): void
+    public function test_rent_out_stops_loop_without_creating_a_story_or_waiting_for_a_parent(): void
     {
         $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
         $previousOffer = Offer::factory()->create([
@@ -626,7 +627,7 @@ class WebhookScenarioTest extends TestCase
         $this->assertNotNull($publication);
         $this->assertSame(ScenarioType::RENT_OUT, $publication->scenario);
 
-        $this->assertSame(1, PublicationTask::query()
+        $this->assertSame(0, PublicationTask::query()
             ->where('publication_id', $publication->id)
             ->where('type', PublicationTaskType::VK_STORY)
             ->count());
@@ -647,7 +648,7 @@ class WebhookScenarioTest extends TestCase
         $this->assertSame(PublicationTaskStatus::QUEUED, $endTask->status);
 
         $job = new EndVkLoopStoryJob($endTask->id);
-        $job->handle(new PublicationTaskDependencyResolver, new TaskDispatcher(new JobResolver));
+        $job->handle();
 
         $this->assertSame(PublicationTaskStatus::SUCCESS, $endTask->fresh()->status);
         $this->assertFalse((bool) $loopStory->fresh()->is_active);

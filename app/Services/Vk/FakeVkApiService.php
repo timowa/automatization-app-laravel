@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Vk;
 
 use App\Enums\PostingChannel;
+use App\Exceptions\VkStoryUploadRetryableException;
 use Illuminate\Support\Facades\DB;
 use VK\Client\VKApiError;
 use VK\Exceptions\VKApiException;
@@ -120,10 +121,18 @@ class FakeVkApiService extends VkApiService
         return fake()->unique()->numberBetween(1, 1_000_000);
     }
 
-    public function storiesPost(string $postId, string $imagePath): array
+    public function storiesPost(string $postId, string $imagePath, ?callable $beforeSave = null): array
     {
         $this->calls[] = ['method' => 'storiesPost', 'post_id' => $postId];
-        $this->maybeFail('storiesPost');
+        try {
+            $this->maybeFail('storiesPost');
+        } catch (\Throwable $e) {
+            throw VkStoryUploadRetryableException::fromUploadFailure($e) ?? $e;
+        }
+
+        if ($beforeSave !== null) {
+            $beforeSave();
+        }
 
         return $this->storiesPostResponse;
     }

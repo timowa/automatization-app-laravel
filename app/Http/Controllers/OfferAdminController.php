@@ -13,6 +13,7 @@ use App\Enums\PublicationTaskStatus;
 use App\Models\Agent;
 use App\Models\Offer;
 use App\Services\OfferHealthStatusResolver;
+use App\Services\OfferSnapshots;
 use App\Services\Posting\ChannelResultPresenter;
 use App\Services\PublicationTaskErrorPresenter;
 use Illuminate\Http\JsonResponse;
@@ -32,7 +33,7 @@ class OfferAdminController extends Controller
         'scenario' => 'publications.scenario',
         'id' => 'offers.id',
         'offer_id' => 'offers.offer_id',
-        'status' => 'offers.status',
+        'status' => 'current_status',
         'price' => 'offers.price',
         'area' => 'offers.area',
         'kitchen_area' => 'offers.kitchen_area',
@@ -66,8 +67,7 @@ class OfferAdminController extends Controller
             : (string) OfferStatus::ACTIVE->value;
         $hideDuplicates = $request->boolean('hide_duplicates', true);
 
-        $query = Offer::query()
-            ->select('offers.*')
+        $query = OfferSnapshots::forList()
             ->leftJoin('agents', 'agents.id', '=', 'offers.agent_id')
             ->leftJoin('publications', fn ($join) => $join->on('publications.offer_id', '=', 'offers.id')->where('publications.channel', 'vk'))
             ->with(['agent', 'publication.tasks', 'publications.tasks']);
@@ -90,8 +90,10 @@ class OfferAdminController extends Controller
             $query->where('offers.deal', (int) $request->input('deal'));
         }
 
-        if ($statusFilter !== null && $statusFilter !== '') {
-            $query->where('offers.status', (int) $statusFilter);
+        if ($statusFilter === OfferHealthStatusResolver::STATUS_DRAFT) {
+            $query->where('offers.is_draft', true);
+        } elseif ($statusFilter !== null && $statusFilter !== '') {
+            $query->whereRaw('COALESCE(current_offer.status, offers.status) = ?', [(int) $statusFilter]);
         }
 
         if ($request->filled('code')) {
@@ -106,11 +108,12 @@ class OfferAdminController extends Controller
         $offers = $query->paginate(50)->withQueryString();
 
         $rows = $offers->getCollection()->map(function (Offer $offer) use ($healthResolver, $channels): array {
-            $health = $healthResolver->resolve($offer);
+            $health = $healthResolver->resolve($offer, (bool) $offer->has_newer_offer);
 
             return [
                 'offer' => $offer,
                 'health' => $health,
+                'currentStatus' => $offer->current_status === null ? null : OfferStatus::tryFrom((int) $offer->current_status),
                 'channels' => $channels->present($offer),
                 'scenario' => $offer->publication?->scenario?->label() ?? '',
             ];
@@ -144,9 +147,10 @@ class OfferAdminController extends Controller
 
                 return '/offers?'.http_build_query(array_filter([
                     ...$filters,
+                    'status' => $filters['status'] ?? '',
                     'sort' => $column,
                     'dir' => $nextDir,
-                ], fn ($value) => $value !== null && $value !== ''));
+                ], fn ($value, $key) => $key === 'status' || ($value !== null && $value !== ''), ARRAY_FILTER_USE_BOTH));
             },
         ]);
     }
@@ -155,10 +159,18 @@ class OfferAdminController extends Controller
         Offer $offer,
         PublicationTaskErrorPresenter $errorPresenter,
         ChannelResultPresenter $channels,
+        OfferHealthStatusResolver $healthResolver,
     ): JsonResponse {
         $offer->load(['publication.tasks', 'publications.tasks']);
 
-        return response()->json(['tasks' => $this->serializeTasks($offer, $errorPresenter, $channels->present($offer))]);
+        $result = ['tasks' => $this->serializeTasks($offer, $errorPresenter, $channels->present($offer))];
+
+        if ($offer->is_draft) {
+            $health = $healthResolver->resolve($offer, OfferSnapshots::hasNewer($offer));
+            $result['empty_message'] = 'Черновик. '.$health['tooltip'];
+        }
+
+        return response()->json($result);
     }
 
     public function status(
@@ -168,7 +180,7 @@ class OfferAdminController extends Controller
         PublicationTaskErrorPresenter $errorPresenter,
     ): JsonResponse {
         $offer->load(['publication.tasks', 'publications.tasks']);
-        $health = $healthResolver->resolve($offer);
+        $health = $healthResolver->resolve($offer, $offer->is_draft && OfferSnapshots::hasNewer($offer));
 
         $channelResults = $channels->present($offer);
 

@@ -30,6 +30,7 @@ class OfferWebhookRequest extends FormRequest
             'offers.*.photos' => ['nullable', 'array'],
             'offers.*.photos.*.url' => ['nullable', 'string'],
             'offers.*.photos.*.type' => ['nullable', 'string'],
+            'offers.*.videos' => ['nullable', 'array'],
             'offers.*.clipDownloadUrl' => ['nullable', 'url:http,https'],
             'offers.*.horizontalVideoDownloadUrl' => ['nullable', 'url:http,https'],
             'offers.*.originalReelDownloadUrl' => ['nullable', 'url:http,https'],

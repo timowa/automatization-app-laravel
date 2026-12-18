@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Vk;
 
 use App\Exceptions\VkStoryNotSavedException;
+use App\Exceptions\VkStorySaveOutcomeUnknownException;
+use App\Exceptions\VkStoryUploadRetryableException;
 use App\Helpers\ImageWatermarker;
 use App\Helpers\VkApiErrorInspector;
 use App\Logging\SensitiveDataRedactor;
@@ -97,6 +99,7 @@ class VkApiService
     {
         $guard = new VkApiResponseGuard(new SensitiveDataRedactor);
         $stack = HandlerStack::create();
+        $stack->push(Middleware::mapRequest(new VkRequestPacer));
         $stack->unshift(Middleware::mapResponse(
             static fn (ResponseInterface $response): ResponseInterface => $guard->sanitize($response),
         ));
@@ -321,26 +324,51 @@ class VkApiService
         }
     }
 
-    public function storiesPost(string $postId, string $imagePath): array
+    public function storiesPost(string $postId, string $imagePath, ?callable $beforeSave = null): array
     {
-        $address = $this->client->stories()->getPhotoUploadServer($this->token, [
-            'add_to_news' => 1,
-            'link_url' => 'https://vk.com/wall'.$postId,
-            'link_text' => 'Смотреть',
-        ]);
+        try {
+            $address = $this->client->stories()->getPhotoUploadServer($this->token, [
+                'add_to_news' => 1,
+                'link_url' => 'https://vk.com/wall'.$postId,
+                'link_text' => 'Смотреть',
+            ]);
 
-        $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $imagePath);
+            $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $imagePath);
+        } catch (\Throwable $e) {
+            throw VkStoryUploadRetryableException::fromUploadFailure($e) ?? $e;
+        }
 
-        $saved = $this->client->stories()->save($this->token, [
-            'upload_results' => is_array($upload) ? ($upload['upload_result'] ?? null) : null,
-        ]);
+        $uploadResult = is_array($upload) ? ($upload['upload_result'] ?? null) : null;
+        if (! is_string($uploadResult) || $uploadResult === '') {
+            throw new VkStoryNotSavedException('ВКонтакте не вернул результат загрузки фото истории.');
+        }
 
-        if (! self::isStorySaveSuccessful($saved)) {
-            $uploadSafe = $this->redactSecrets(is_array($upload) ? $upload : ['response' => $upload]);
+        if ($beforeSave !== null) {
+            $beforeSave();
+        }
 
-            throw new VkStoryNotSavedException(
-                'ВКонтакте не сохранил историю (count = 0). Ответ загрузки: '
-                .json_encode($uploadSafe, JSON_UNESCAPED_UNICODE)
+        try {
+            $saved = $this->client->stories()->save($this->token, [
+                'upload_results' => $uploadResult,
+            ]);
+        } catch (\Throwable $e) {
+            if ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true)) {
+                throw $e;
+            }
+
+            throw new VkStorySaveOutcomeUnknownException(
+                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
+                previous: $e,
+            );
+        }
+
+        if (! is_array($saved) || ! self::isStorySaveSuccessful($saved)) {
+            if (($saved['count'] ?? null) === 0 || ($saved['count'] ?? null) === '0') {
+                throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0).');
+            }
+
+            throw new VkStorySaveOutcomeUnknownException(
+                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
             );
         }
 
@@ -1066,13 +1094,14 @@ VKSCRIPT;
             }
         }
         try {
-            $client = new Client;
-            $response = $client->post($address, [
+            $response = $this->http->post($address, [
+                'http_errors' => true,
                 'multipart' => $multipart,
             ]);
             $res = $response->getBody()->getContents();
 
-            $saveResponse = $client->post('https://api.vk.com/method/market.saveProductPhotoBulk', [
+            $saveResponse = $this->http->post('https://api.vk.com/method/market.saveProductPhotoBulk', [
+                'http_errors' => true,
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->token,
                 ],

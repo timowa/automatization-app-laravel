@@ -122,7 +122,7 @@ final class MetricsTest extends TestCase
             'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/private-url',
             'agent' => ['phone' => '+79953742476', 'name' => 'private-name'],
             'location' => ['city' => 'Кызыл', 'address' => 'private-address'],
-            'token' => 'private-token', 'photos' => [],
+            'token' => 'private-token', 'photos' => [['url' => 'https://example.org/private-photo']],
         ];
         $this->withToken('metrics-secret')->postJson('/offer', ['offers' => [['code' => 'private-code']]])->assertUnauthorized();
         $this->withToken('webhook-secret')->postJson('/offer', ['offers' => []])->assertUnprocessable();
@@ -163,6 +163,22 @@ final class MetricsTest extends TestCase
         foreach (['217-100', 'sample-1234', 'Кызыл'] as $field) {
             $this->assertStringNotContainsString($field, $text);
         }
+    }
+
+    public function test_drafts_are_counted_separately_and_old_counter_files_remain_readable(): void
+    {
+        Agent::factory()->create(['phone' => '79953742476']);
+        File::put(config('metrics.counters'), '{"accepted":1,"duplicate":1,"skipped":0}');
+        $this->withToken('webhook-secret')->postJson('/offer', ['offers' => [[
+            'id' => 190, 'code' => '219-190', 'price' => 695000, 'stage' => 3, 'status' => 'актив',
+            'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/190',
+            'agent' => ['phone' => '+79953742476'],
+            'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
+        ]]])->assertOk();
+        $this->assertStringContainsString('"result":"draft"', File::get($this->path.'/events.log'));
+        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_webhook_offers_total{result="draft"} 1', false)
+            ->assertSee('vk19_webhook_duplicate_ratio 0.333', false);
     }
 
     public function test_broken_collectors_do_not_break_webhook_or_hide_other_metrics(): void

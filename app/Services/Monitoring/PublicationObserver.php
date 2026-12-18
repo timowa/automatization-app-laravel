@@ -33,7 +33,7 @@ final class PublicationObserver implements ShouldHandleEventsAfterCommit
                     $offers = $request->attributes->get(self::OFFERS);
                     $offers[] = [
                         'offer_id' => $model->id,
-                        'result' => match ($model->skip_reason) {
+                        'result' => $model->is_draft ? 'draft' : match ($model->skip_reason) {
                             null => 'accepted',
                             ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE => 'duplicate',
                             default => 'skipped',

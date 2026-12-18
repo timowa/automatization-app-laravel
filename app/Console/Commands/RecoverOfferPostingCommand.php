@@ -21,7 +21,7 @@ class RecoverOfferPostingCommand extends Command
 
     public function handle(PlanOfferChannels $planner, TaskDispatcher $dispatch): int
     {
-        Offer::where('posting_pending', true)->eachById(function (Offer $offer) use ($planner): void {
+        Offer::where('posting_pending', true)->where('is_draft', false)->eachById(function (Offer $offer) use ($planner): void {
             try {
                 $planner->execute(new OfferCreatedEvent($offer->posting_previous_offer_id, $offer->id));
             } catch (Throwable $e) {

@@ -8,7 +8,8 @@ final class ServerMetrics
 {
     public function collect(PrometheusText $metrics): void
     {
-        foreach (sys_getloadavg() ?: [] as $index => $load) {
+        $loads = function_exists('sys_getloadavg') ? sys_getloadavg() : false;
+        foreach ($loads ?: [] as $index => $load) {
             $metrics->add('system_load'.[1, 5, 15][$index], 'System load average as seen by PHP.', $load);
         }
 

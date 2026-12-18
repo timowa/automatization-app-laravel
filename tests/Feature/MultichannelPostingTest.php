@@ -119,6 +119,14 @@ function postingAgent(string $phone = '79953742476', bool $vk = true): Agent
 
 function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив', array $photos = [], string $city = 'Кызыл'): Offer
 {
+    if ($photos === [] && $agent->vkUser()->exists()) {
+        $photos = [['url' => 'https://example.test/image.jpg']];
+        $generator = Mockery::mock(VkStoriesGenerator::class);
+        $generator->shouldReceive('generate')->andReturnUsing(
+            static fn () => tempnam(sys_get_temp_dir(), 'fake-story-')
+        );
+        app()->instance(VkStoriesGenerator::class, $generator);
+    }
     $test->withHeader('Authorization', 'Bearer '.config('app.api_key'))->postJson('/offer', ['offers' => [[
         'id' => 53226,
         'code' => $code,
@@ -135,6 +143,7 @@ function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100'
         'location' => ['city' => $city, 'address' => 'ул. Калинина, 24'],
         'agent' => ['phone' => '+'.$agent->phone, 'name' => $agent->name],
         'photos' => $photos,
+        'videos' => $photos === [] ? [['url' => 'https://example.test/clip.mp4']] : [],
     ]]])->assertOk();
 
     return Offer::latest('id')->firstOrFail();
@@ -241,7 +250,7 @@ it('blocks queued and manually retried VK tasks and stops cyclic stories after s
     $this->withSession(['is_admin' => true])->postJson("/offers/{$offer->id}/retry")->assertUnprocessable();
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
     expect($loop->refresh()->is_active)->toBeFalse()
-        ->and($this->vk->calls)->toBe([])
+        ->and(array_column($this->vk->calls, 'method'))->toBe(['uploadWallPhoto'])
         ->and(postingState(postingRun($offer, 'test')))->toBe('success');
 });
 
@@ -411,7 +420,7 @@ it('keeps internal story cleanup running while VK posting is disabled', function
     $agent = postingAgent();
     $offer = sendPostingOffer($this, $agent);
     $task = $offer->publication->tasks()->where('type', PublicationTaskType::VK_LOOP_STORY)->firstOrFail();
-    $loop = VkLoopStory::create(['offer_id' => $offer->id, 'task_id' => $task->id, 'is_active' => true]);
+    $loop = VkLoopStory::where('task_id', $task->id)->sole();
     $this->vk->reset();
     config(['posting.channels.vk.enabled' => false]);
     $booked = sendPostingOffer($this, $agent, status: 'бронь');

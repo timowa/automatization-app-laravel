@@ -47,10 +47,12 @@ class Offer extends Model
         'commission',
         'deposit',
         'skip_reason',
+        'is_draft',
         'payload',
     ];
 
     protected $casts = [
+        'is_draft' => 'boolean',
         'location' => 'array',
         'payload' => 'array',
         'area' => 'float',

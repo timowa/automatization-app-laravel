@@ -19,6 +19,7 @@ use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkCreationAttempt;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -52,7 +53,8 @@ class CreateVkProductJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if (! $this->shouldHandleTask($task)) {
+        $attempt = new VkCreationAttempt($task);
+        if (! $attempt->claim($this->floodAttempt)) {
             return;
         }
 
@@ -61,8 +63,6 @@ class CreateVkProductJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
-
             $parentTask = $task->parentTask;
             $postId = $parentTask->external_id;
             $post = VkWallPost::find($postId);
@@ -85,7 +85,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $offerCity = $offer->city();
             if ($offerCity === null) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
@@ -97,7 +97,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
             if ($cityGroupIds === []) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
@@ -121,7 +121,7 @@ class CreateVkProductJob implements ShouldQueue
             $groupIds = array_values(array_intersect($cityGroupIds, $vkGroupIds));
 
             if (empty($groupIds)) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: нет доступных групп с market для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
@@ -142,44 +142,33 @@ class CreateVkProductJob implements ShouldQueue
                     $alreadyCreated = VkProduct::query()
                         ->where('offer_id', $offer->id)
                         ->where('group_id', $groupId)
-                        ->where('is_archived', false)
+                        ->where(function ($query): void {
+                            $query->where('is_archived', false)->orWhere('task_id', $this->taskId);
+                        })
                         ->exists();
                     if ($alreadyCreated) {
                         continue;
                     }
 
-                    $imageUrls = $offer->images->pluck('original_url')->toArray();
-                    $photoIds = $vkApi->uploadMarketPhoto($groupId, $imageUrls);
-                    if (! $this->hasMainPhoto($photoIds)) {
-                        $failedGroups[] = $groupId;
-                        $failureMessages[] = 'Нет главного фото товара';
-                        Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
-                            'group_id' => $groupId,
-                            'offer_id' => $offer->id,
-                        ]);
-
-                        continue;
-                    }
-
-                    $results = $vkApi->createProductsBatch(
-                        $groupId,
-                        $name,
-                        $description,
-                        $price,
-                        $categoryId,
-                        $photoIds
-                    );
-
-                    $productId = $this->productIdFromResult($results);
+                    $destination = 'product_'.$groupId;
+                    $productId = $attempt->confirmed($destination);
                     if ($productId === null) {
-                        $failedGroups[] = $groupId;
-                        $failureMessages[] = 'ВКонтакте не вернул товар';
-                        Log::channel($task->type->logChannel())->warning('Не удалось создать товар в группе', [
-                            'group_id' => $groupId,
-                            'offer_id' => $offer->id,
-                        ]);
+                        $imageUrls = $offer->images->pluck('original_url')->toArray();
+                        $photoIds = $vkApi->uploadMarketPhoto($groupId, $imageUrls);
+                        if (! $this->hasMainPhoto($photoIds)) {
+                            $failedGroups[] = $groupId;
+                            $failureMessages[] = 'Нет главного фото товара';
+                            Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
+                                'group_id' => $groupId,
+                                'offer_id' => $offer->id,
+                            ]);
 
-                        continue;
+                            continue;
+                        }
+
+                        $productId = $attempt->create($destination, fn (): ?int => $this->productIdFromResult(
+                            $vkApi->createProductsBatch($groupId, $name, $description, $price, $categoryId, $photoIds)
+                        ));
                     }
 
                     VkProduct::create([
@@ -216,7 +205,7 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('Товары по офферу созданы', [
                 'offer' => $offer->code,
@@ -225,14 +214,14 @@ class CreateVkProductJob implements ShouldQueue
             $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
@@ -246,7 +235,7 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
@@ -312,7 +301,7 @@ class CreateVkProductJob implements ShouldQueue
         }
 
         $message = implode('; ', $unique);
-        if (! str_contains($message, 'повторить')) {
+        if (! str_contains($message, VkCreationAttempt::UNCERTAIN) && ! str_contains($message, 'повторить')) {
             $message .= ' Задачу можно повторить.';
         }
 
