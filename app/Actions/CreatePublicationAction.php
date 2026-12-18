@@ -63,6 +63,11 @@ class CreatePublicationAction
 
     public function createPlan(Publication $publication, array $actions): void
     {
+        // Сохраняем состав плана до создания задач, пока не изменились группы и правила.
+        $publication->update(['metadata' => [
+            ...($publication->metadata ?? []),
+            'expected_actions' => array_values(array_column($actions, 'id')),
+        ]]);
         $tasks = [];
         foreach ($actions as $action) {
             $type = $action['type'] ?? ($publication->channel === 'ok' ? match ($action['operation']) {
