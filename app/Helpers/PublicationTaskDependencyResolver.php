@@ -20,6 +20,27 @@ final class PublicationTaskDependencyResolver
         }
     }
 
+    public function cancelBranch(PublicationTask $root, string $reason): void
+    {
+        DB::transaction(function () use ($root, $reason): void {
+            $tasks = PublicationTask::where('publication_id', $root->publication_id)
+                ->orderBy('id')->lockForUpdate()->get();
+            $children = $tasks->groupBy('dependent_task_id');
+            $pending = [$tasks->firstWhere('id', $root->id)];
+            while ($task = array_pop($pending)) {
+                if (! in_array($task->status, [
+                    PublicationTaskStatus::WAITING, PublicationTaskStatus::PENDING, PublicationTaskStatus::QUEUED,
+                ], true) && ! ($task->is($root) && $task->status === PublicationTaskStatus::PROCESSING)) {
+                    continue;
+                }
+                $task->update(['status' => PublicationTaskStatus::CANCELLED, 'error' => $reason]);
+                foreach ($children->get($task->id, []) as $child) {
+                    $pending[] = $child;
+                }
+            }
+        }, 3);
+    }
+
     public function reconcile(int $publicationId, ?int $parentId = null): void
     {
         DB::transaction(function () use ($publicationId, $parentId): void {

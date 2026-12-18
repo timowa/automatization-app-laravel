@@ -146,10 +146,23 @@ class VkApiService
         return $this->executeCall($code)['response'];
     }
 
+    /** Пакет с ошибками без соответствующих отказов нельзя целиком считать успешным. */
+    private function executeBatch(string $code): array
+    {
+        $batch = $this->executeCall($code);
+        $rows = $batch['response'];
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            throw new VKClientException('ВКонтакте не вернул результаты действий.');
+        }
+        $failures = array_filter($rows, static fn ($row) => ($row['response'] ?? null) === false);
+        if (count($batch['execute_errors']) > count($failures)) {
+            throw new VKClientException('ВКонтакте вернул противоречивые результаты действий.');
+        }
+
+        return $rows;
+    }
+
     /**
-     * Репостам и товарам нужен только результат скрипта.
-     * Приветствие дополнительно читает execute_errors.
-     *
      * @return array{response: mixed, execute_errors: list<array<string, mixed>>}
      *
      * @throws VKApiException
@@ -171,8 +184,7 @@ class VkApiService
     }
 
     /**
-     * Поле response не меняется: его по-прежнему получают репосты и товары.
-     * execute_errors остаются рядом, чтобы приветствие могло прочитать отказ вызова.
+     * Сохраняем ошибки отдельных действий вместе с результатом пакета.
      *
      * @return array{response: mixed, execute_errors: list<array<string, mixed>>}
      *
@@ -488,7 +500,12 @@ class VkApiService
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        $rows = $this->executeBatch($code);
+        foreach (array_diff($groupIds, $userGroups) as $denied) {
+            $rows[] = ['group_id' => (int) $denied, 'response' => false];
+        }
+
+        return $rows;
     }
 
     /**
@@ -1185,10 +1202,12 @@ VKSCRIPT;
     {
         $productsJson = json_encode(array_values(array_slice($products, 0, 25)));
 
+        $nameJson = json_encode($name, JSON_THROW_ON_ERROR);
+        $descriptionJson = json_encode($description, JSON_THROW_ON_ERROR);
         $code = <<<VKSCRIPT
         var products = {$productsJson};
-        var name = "{$name}";
-        var description = "{$description}";
+        var name = {$nameJson};
+        var description = {$descriptionJson};
         var price = {$price};
         var categoryId = {$categoryId};
         var result = [];
@@ -1212,7 +1231,7 @@ VKSCRIPT;
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        return $this->executeBatch($code);
     }
 
     /**
@@ -1242,6 +1261,6 @@ VKSCRIPT;
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        return $this->executeBatch($code);
     }
 }

@@ -142,9 +142,9 @@ Casts: `group_id` → int, `product_id` → int, `is_archived` → bool.
 
 Таблица: `vk_loop_stories`. С timestamps.
 
-Fillable: `offer_id`, `task_id`, `is_active`, `last_published_at`.
+Fillable: `offer_id`, `task_id`, `is_active`, `last_published_at`, `last_attempt_at`, `next_attempt_at`.
 
-Casts: `is_active` → bool, `last_published_at` → datetime.
+Casts: `is_active` → bool, `last_published_at`, `last_attempt_at`, `next_attempt_at` → datetime.
 
 Связи:
 - `offer()` — BelongsTo `Offer`.

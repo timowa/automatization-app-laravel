@@ -16,6 +16,8 @@ use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkBatchDelivery;
+use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -44,7 +46,7 @@ class ArchiveVkProductJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if ($task->status !== PublicationTaskStatus::QUEUED) {
+        if (! (new VkCreationAttempt($task))->claim()) {
             return;
         }
 
@@ -53,12 +55,11 @@ class ArchiveVkProductJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
-
             $offer = $this->resolveOffer($task);
 
             $offerIds = Offer::query()
                 ->where('code', $offer->code)
+                ->where('id', '<=', $offer->id)
                 ->pluck('id');
 
             $products = VkProduct::query()
@@ -67,7 +68,7 @@ class ArchiveVkProductJob implements ShouldQueue
                 ->get();
 
             if ($products->isEmpty()) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
 
                 Log::channel('job')->info('Архивация товаров не требуется', [
                     'offer' => $offer->code,
@@ -89,34 +90,13 @@ class ArchiveVkProductJob implements ShouldQueue
 
             $vkApi->setToken($vkUser->getToken());
 
-            $batchProducts = $products->map(fn ($product) => [
-                'group_id' => (int) $product->group_id,
-                'product_id' => (int) $product->product_id,
-            ])->all();
+            (new VkBatchDelivery($task))->products(
+                $products,
+                $vkApi->archiveProductsBatch(...),
+                archive: true,
+            );
 
-            $chunks = array_chunk($batchProducts, 25);
-
-            foreach ($chunks as $index => $chunk) {
-                try {
-                    $vkApi->archiveProductsBatch($chunk);
-                } catch (\Throwable $th) {
-                    Log::channel($task->type->logChannel())->error('Ошибка архивации товаров в чанке', [
-                        'chunk_index' => $index,
-                        'offer_id' => $offer->id,
-                        'error' => $th->getMessage(),
-                    ]);
-                }
-
-                if ($index < count($chunks) - 1) {
-                    usleep(350_000);
-                }
-            }
-
-            VkProduct::query()
-                ->whereIn('id', $products->pluck('id'))
-                ->update(['is_archived' => true]);
-
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('Товары по офферу архивированы', [
                 'offer' => $offer->code,

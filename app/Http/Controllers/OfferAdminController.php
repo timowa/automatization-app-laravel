@@ -13,6 +13,7 @@ use App\Enums\PublicationTaskStatus;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Models\Agent;
 use App\Models\Offer;
+use App\Models\PublicationTask;
 use App\Services\OfferHealthStatusResolver;
 use App\Services\OfferSnapshots;
 use App\Services\Posting\ChannelResultPresenter;
@@ -231,7 +232,8 @@ class OfferAdminController extends Controller
             ->sortBy('id')
             ->values()
             ->map(function ($task) use ($errorPresenter, $dependencies, $index): array {
-                $statusLabel = $this->taskStatusLabel($task->status);
+                $statusLabel = $task->status === PublicationTaskStatus::FAILED && PublicationTask::hasUnconfirmedResult($task->result)
+                    ? 'Результат неизвестен' : $this->taskStatusLabel($task->status);
                 $blocked = $task->status === PublicationTaskStatus::WAITING ? $dependencies->blocker($task, $index) : null;
                 $tooltip = match ($task->status) {
                     PublicationTaskStatus::FAILED => $errorPresenter->present($task->error),
@@ -282,6 +284,8 @@ class OfferAdminController extends Controller
             PublicationTaskStatus::PROCESSING => 'Выполняется',
             PublicationTaskStatus::SUCCESS => 'Успешно',
             PublicationTaskStatus::FAILED => 'Ошибка',
+            PublicationTaskStatus::SKIPPED => 'Не требовалось',
+            PublicationTaskStatus::CANCELLED => 'Отменено',
         };
     }
 }

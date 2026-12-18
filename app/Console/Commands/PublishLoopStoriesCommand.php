@@ -84,6 +84,7 @@ class PublishLoopStoriesCommand extends Command
                 ])) {
                     continue;
                 }
+                $loopStory->refresh();
 
                 $post = VkWallPost::where('offer_id', $offer->id)->first();
                 if (! $post) {

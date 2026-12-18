@@ -203,6 +203,7 @@ class PublishLoopStoriesCommandTest extends TestCase
 
         $story = $story->fresh();
         $this->assertFalse($story->is_active);
+        $this->assertNull($story->next_attempt_at);
         $this->assertNull($story->last_published_at);
         $this->assertEmpty(array_filter($vkApi->calls, fn (array $call): bool => $call['method'] === 'storiesPost'));
     }

@@ -145,7 +145,9 @@ final class MetricsTest extends TestCase
         $this->assertSame('skipped', $publications['ok']['state']);
         $this->assertNull($publications['ok']['scenario']);
         $this->assertNotNull($request->firstWhere('event_name', 'publication.task'));
+        $this->assertContains('queued', $request->where('event_name', 'publication.task')->pluck('context.status')->all());
         $this->assertSame('failed', $events->last()['context']['status']);
+        $this->assertSame('failed', $events->last()['context']['reason_code']);
         $offers = $request->where('event_name', 'webhook.offer')->pluck('context');
         $this->assertSame(['accepted', 'duplicate'], $offers->pluck('result')->all());
         foreach (['code', 'price', 'category', 'stage', 'status'] as $field) {

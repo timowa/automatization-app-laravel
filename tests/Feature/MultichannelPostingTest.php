@@ -683,6 +683,7 @@ it('connects different OK profiles to agents in the same admin session', functio
 
     $first = postingAgent(vk: false);
     $second = postingAgent(phone: '79953742477', vk: false);
+    $first->okAccount()->create(['access_token' => 'previous', 'denied_actions' => ['post@profile']]);
     $this->withSession(['is_admin' => true]);
 
     foreach ([$first, $second] as $agent) {
@@ -700,6 +701,7 @@ it('connects different OK profiles to agents in the same admin session', functio
     }
 
     expect($first->okAccount()->firstOrFail()->profile_id)->toBe('101')
+        ->and($first->okAccount()->firstOrFail()->denied_actions)->toBeNull()
         ->and($second->okAccount()->firstOrFail()->profile_id)->toBe('202');
 });
 

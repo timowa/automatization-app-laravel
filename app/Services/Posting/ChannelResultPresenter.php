@@ -26,7 +26,12 @@ final class ChannelResultPresenter
                 } elseif ($tasks->isEmpty()) {
                     $state = 'failed';
                     $reason = 'Задачи публикации не найдены';
-                } elseif ($tasks->every(fn ($task) => $task->status === PublicationTaskStatus::SUCCESS)) {
+                } elseif ($cancelled = $tasks->firstWhere('status', PublicationTaskStatus::CANCELLED)) {
+                    $state = 'cancelled';
+                    $reason = $cancelled->error;
+                } elseif ($tasks->every(fn ($task) => $task->status === PublicationTaskStatus::SKIPPED)) {
+                    $state = 'not_required';
+                } elseif ($tasks->every(fn ($task) => $task->status->fulfilled())) {
                     $state = $reason === null ? 'success' : 'skipped';
                 }
             }
@@ -38,6 +43,8 @@ final class ChannelResultPresenter
                 'status' => match (true) {
                     $partial => 'Выполнено с ошибками',
                     $state === 'success' => 'Выполнено',
+                    $state === 'not_required' => 'Не требовалось',
+                    $state === 'cancelled' => 'Отменено',
                     default => 'Не выполнено',
                 },
                 'reason' => $reason,

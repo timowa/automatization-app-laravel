@@ -39,6 +39,7 @@ final class VkCreationAttempt
 
             unset($result['vk_retry_attempt']);
             $result['vk_creation_claimed'] = true;
+            $result['attempt'] = ($result['attempt'] ?? 0) + 1;
             $locked->update(['status' => PublicationTaskStatus::PROCESSING, 'result' => $result]);
             $this->task->refresh();
 

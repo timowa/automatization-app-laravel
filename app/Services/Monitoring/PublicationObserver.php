@@ -82,6 +82,13 @@ final class PublicationObserver implements ShouldHandleEventsAfterCommit
             'task_id' => $task->id,
             'type' => $task->type->value,
             'status' => $task->status->value,
+            'attempt' => $task->result['attempt'] ?? null,
+            'reason_code' => match ($task->status->value) {
+                'cancelled' => 'superseded',
+                'skipped' => 'not_required',
+                'failed' => PublicationTask::hasUnconfirmedResult($task->result) ? 'unconfirmed' : 'failed',
+                default => null,
+            },
         ]);
     }
 }

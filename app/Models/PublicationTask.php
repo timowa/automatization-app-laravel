@@ -30,6 +30,13 @@ class PublicationTask extends Model
         'status' => PublicationTaskStatus::class,
     ];
 
+    public static function hasUnconfirmedResult(?array $result): bool
+    {
+        return ($result['unconfirmed'] ?? false)
+            || in_array(null, $result['vk_creation'] ?? [], true)
+            || in_array(null, $result['vk_reposts'] ?? [], true);
+    }
+
     public function publication(): BelongsTo
     {
         return $this->belongsTo(Publication::class);

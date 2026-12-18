@@ -43,13 +43,17 @@ class ExecuteChannelTaskJob implements ShouldQueue
         if (! $gate->check($task)) {
             return;
         }
-        if ($task->parentTask && $task->parentTask->status !== PublicationTaskStatus::SUCCESS) {
-            $task->update(['status' => PublicationTaskStatus::WAITING]);
+        $claimed = DB::transaction(function () use ($task): bool {
+            $current = PublicationTask::whereKey($task->id)->whereIn('status', ['queued', 'pending'])
+                ->lockForUpdate()->first();
 
-            return;
-        }
-        $claimed = PublicationTask::whereKey($task->id)->whereIn('status', ['queued', 'pending'])
-            ->update(['status' => PublicationTaskStatus::PROCESSING->value]);
+            if (! $current) {
+                return false;
+            }
+            $task->result = [...($current->result ?? []), 'attempt' => ($current->result['attempt'] ?? 0) + 1];
+
+            return $current->update(['status' => PublicationTaskStatus::PROCESSING, 'result' => $task->result]);
+        });
         if (! $claimed) {
             return;
         }
@@ -67,16 +71,16 @@ class ExecuteChannelTaskJob implements ShouldQueue
             if ($result === '') {
                 throw new RuntimeException('Missing external ID');
             }
-            DB::transaction(function () use ($task, $result, $dependencies): void {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
-                $dependencies->release($task->id);
-            });
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
         } catch (Throwable $e) {
             $reason = $e instanceof UnconfirmedOkPublication
                 ? 'Одноклассники не подтвердили отправку. Проверьте личную страницу агента.'
                 : 'Не удалось отправить публикацию';
             if ($publication->channel === 'ok' && $e instanceof ApiException) {
                 $reason = (new OkPublicationAccess)->record($task, $e) ?? $reason;
+            }
+            if ($e instanceof UnconfirmedOkPublication) {
+                $task->result = [...($task->result ?? []), 'unconfirmed' => true];
             }
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
             Log::channel('job')->warning('Ошибка отправки публикации', ['task_id' => $task->id]);
@@ -103,6 +107,7 @@ class ExecuteChannelTaskJob implements ShouldQueue
             return;
         }
         Log::channel('job')->info('Задача публикации выполнена', ['task_id' => $task->id, 'external_id' => $result]);
+        $dependencies->release($task->id);
         $dispatcher->dispatch($publication->id);
     }
 }

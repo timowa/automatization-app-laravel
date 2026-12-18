@@ -85,7 +85,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $offerCity = $offer->city();
             if ($offerCity === null) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
@@ -97,7 +97,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
             if ($cityGroupIds === []) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
@@ -121,15 +121,7 @@ class CreateVkProductJob implements ShouldQueue
             $groupIds = array_values(array_intersect($cityGroupIds, $vkGroupIds));
 
             if (empty($groupIds)) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
-                Log::channel('job')->info('Товары не созданы: нет доступных групп с market для города', [
-                    'offer' => $offer->code,
-                    'city' => $offerCity->label(),
-                ]);
-                $taskDependencyResolver->release($this->taskId);
-                $taskDispatcher->dispatch($task->publication_id);
-
-                return;
+                throw new NotFoundException('Нет доступных групп с товарами. Проверьте права агента ВКонтакте.');
             }
 
             $failedGroups = [];

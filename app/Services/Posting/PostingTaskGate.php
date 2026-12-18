@@ -14,6 +14,10 @@ use Illuminate\Support\Facades\Log;
 
 final class PostingTaskGate
 {
+    private const ARCHIVED = 'Объект перенесён в архив. Публикация истории остановлена.';
+
+    private const OUTDATED = 'Отправка отменена. Данные объекта изменились или ещё не готовы.';
+
     public function __construct(private ChannelRegistry $channels) {}
 
     public function reason(PublicationTask $task): ?string
@@ -24,7 +28,7 @@ final class PostingTaskGate
 
         if (in_array($task->type, [PublicationTaskType::VK_STORY, PublicationTaskType::VK_LOOP_STORY], true)
             && ($offer = $task->publication?->offer) && OfferSnapshots::archivedSince($offer)) {
-            return 'Объект перенесён в архив. Публикация истории остановлена.';
+            return self::ARCHIVED;
         }
 
         $offer = $task->publication->offer;
@@ -34,7 +38,7 @@ final class PostingTaskGate
             return $reason;
         }
         if ($offer && ($offer->is_draft || OfferSnapshots::superseded($offer))) {
-            return 'Отправка отменена. Данные объекта изменились или ещё не готовы.';
+            return self::OUTDATED;
         }
         if ($reason = (new PublicationTaskDependencyResolver)->blocker($task)) {
             return $reason;
@@ -64,7 +68,11 @@ final class PostingTaskGate
             return true;
         }
 
-        $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+        if (in_array($reason, [self::ARCHIVED, self::OUTDATED], true)) {
+            (new PublicationTaskDependencyResolver)->cancelBranch($task, $reason);
+        } else {
+            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+        }
         Log::channel('job')->warning('Отправка задачи остановлена', ['task_id' => $task->id]);
 
         return false;

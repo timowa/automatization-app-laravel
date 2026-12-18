@@ -101,6 +101,47 @@ it('scopes an OK refusal to the account and action and ignores late refusals aft
     expect($gate->reason($task->fresh()))->toBeNull();
 });
 
+it('cancels the whole obsolete branch without touching independent cleanup', function (): void {
+    $upload = PublicationTask::factory()->for($this->pub)->ofType(Type::VK_UPLOAD_IMAGES)->withStatus(Status::QUEUED)->create();
+    $post = PublicationTask::factory()->for($this->pub)->dependsOn($upload)->create();
+    $story = PublicationTask::factory()->for($this->pub)->ofType(Type::VK_STORY)->dependsOn($post)->create();
+    $end = PublicationTask::factory()->for($this->pub)->ofType(Type::VK_END_LOOP_STORY)->withStatus(Status::QUEUED)->create();
+    Offer::factory()->create(['code' => $this->offer->code, 'status' => OfferStatus::ARCHIVE->value]);
+    $this->app->call([new App\Jobs\UploadVkImagesJob($upload->id), 'handle']);
+    $this->artisan('posting:recover')->assertSuccessful();
+    expect($upload->refresh()->status)->toBe(Status::CANCELLED)
+        ->and($post->refresh()->status)->toBe(Status::CANCELLED)
+        ->and($story->refresh()->status)->toBe(Status::CANCELLED)
+        ->and($end->refresh()->status)->toBe(Status::QUEUED)
+        ->and($this->api->calls)->toBe([]);
+    $this->withSession(['is_admin' => true])->getJson("/offers/{$this->offer->id}/tasks")
+        ->assertJsonPath('tasks.1.status_label', 'Отменено');
+    Queue::assertNothingPushed();
+});
+
+it('measures all blocked descendants, old queued jobs, overdue loops and uncertain sends separately', function (): void {
+    $this->travelTo(now()->setTime(12, 0));
+    config(['metrics.stuck_seconds' => 600]);
+    $root = PublicationTask::factory()->for($this->pub)->withStatus(Status::FAILED)->create([
+        'result' => ['vk_reposts' => ['12345' => null]], 'updated_at' => now()->subMinutes(30),
+    ]);
+    $post = PublicationTask::factory()->for($this->pub)->dependsOn($root)->create(['updated_at' => now()->subMinutes(20)]);
+    PublicationTask::factory()->for($this->pub)->dependsOn($post)->create();
+    PublicationTask::factory()->for($this->pub)->withStatus(Status::QUEUED)->create(['updated_at' => now()->subHour()]);
+    PublicationTask::factory()->for($this->pub)->withStatus(Status::QUEUED)->create();
+    VkLoopStory::factory()->create(['next_attempt_at' => now()->subHour()]);
+    $metrics = new App\Services\Monitoring\PrometheusText;
+    (new App\Services\Monitoring\TaskMetrics)->publications($metrics);
+    expect($metrics->render())->toContain('publication_delays{reason="blocked"} 2',
+        'publication_oldest_delay_seconds{reason="blocked"} 1200',
+        'publication_delays{reason="unconfirmed"} 1',
+        'publication_delays{reason="overdue_loop"} 1',
+        'publication_delays{reason="stale_dispatch"} 1')
+        ->not->toContain('12345');
+    $this->withSession(['is_admin' => true])->getJson("/offers/{$this->offer->id}/tasks")
+        ->assertJsonPath('tasks.0.status_label', 'Результат неизвестен');
+});
+
 it('keeps the previous story date until access returns and the next scheduled attempt succeeds', function (): void {
     $this->travelTo(now()->setTime(10, 0));
     $this->vk->update(['is_token_available' => false]);

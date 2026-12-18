@@ -147,7 +147,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
                 );
                 // Завершение цикла могло отработать, пока ВК подтверждал публикацию.
                 if (OfferSnapshots::archivedSince($offer)) {
-                    $loop->update(['is_active' => false]);
+                    $loop->update(['is_active' => false, 'next_attempt_at' => null]);
                 }
             }
 

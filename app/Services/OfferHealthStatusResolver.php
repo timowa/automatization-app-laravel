@@ -82,13 +82,14 @@ final class OfferHealthStatusResolver
         }
 
         $unfinished = $tasks->filter(
-            fn (PublicationTask $task): bool => $task->status !== PublicationTaskStatus::SUCCESS
+            fn (PublicationTask $task): bool => ! $task->status->fulfilled()
         );
 
         if ($unfinished->isEmpty()) {
             return [
                 'status' => self::STATUS_OK,
-                'tooltip' => 'Все задачи выполнены успешно',
+                'tooltip' => $tasks->contains('status', PublicationTaskStatus::SKIPPED)
+                    ? 'Часть действий не требовалась' : 'Все задачи выполнены успешно',
                 'can_retry' => false,
             ];
         }
@@ -108,6 +109,10 @@ final class OfferHealthStatusResolver
                 'tooltip' => implode('; ', $parts),
                 'can_retry' => true,
             ];
+        }
+
+        if ($cancelled = $tasks->firstWhere('status', PublicationTaskStatus::CANCELLED)) {
+            return ['status' => self::STATUS_WARNING, 'tooltip' => $cancelled->error ?? 'Отменено', 'can_retry' => false];
         }
 
         if ($inProgress->isNotEmpty()) {
