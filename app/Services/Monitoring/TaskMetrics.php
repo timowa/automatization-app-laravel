@@ -38,6 +38,7 @@ final class TaskMetrics
     {
         $threshold = config('metrics.stuck_seconds');
         $this->delays($metrics, $threshold);
+        $this->completion($metrics);
         $rows = DB::table('publication_tasks')
             ->selectRaw('/*+ MAX_EXECUTION_TIME(2000) */ type, status, COUNT(*) AS amount')
             ->selectRaw('SUM(CASE WHEN updated_at <= ? THEN 1 ELSE 0 END) AS stale', [now()->subSeconds($threshold)])
@@ -62,6 +63,34 @@ final class TaskMetrics
                 $metrics->add('publication_tasks', 'Current publication task records by type and status.', (int) $count, compact('type', 'status'));
             }
             $metrics->add('stuck_tasks', 'Processing tasks without updates for at least the threshold.', (int) ($stuck[$type] ?? 0), compact('type'));
+        }
+    }
+
+    private function completion(PrometheusText $metrics): void
+    {
+        $length = DB::getDriverName() === 'sqlite' ? 'json_array_length' : 'JSON_LENGTH';
+        $tasks = DB::table('publication_tasks')->groupBy('publication_id')
+            ->selectRaw("publication_id, COUNT(*) AS amount, COUNT(DISTINCT action_key) AS actions,
+                SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
+                SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped,
+                SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled");
+
+        $rows = DB::table('publications as p')
+            ->leftJoinSub($tasks, 't', 't.publication_id', '=', 'p.id')
+            ->selectRaw("/*+ MAX_EXECUTION_TIME(2000) */ COUNT(*) AS amount, CASE
+                WHEN p.state = 'skipped' THEN 'skipped'
+                WHEN p.state <> 'tasks' OR t.amount IS NULL THEN 'incomplete'
+                WHEN t.cancelled > 0 THEN 'cancelled'
+                WHEN t.successes + t.skipped <> t.amount THEN 'incomplete'
+                WHEN {$length}(p.metadata, '$.expected_actions') <> t.actions THEN 'incomplete'
+                WHEN t.skipped = t.amount OR p.reason IS NOT NULL THEN 'skipped'
+                WHEN {$length}(p.metadata, '$.expected_actions') IS NULL THEN 'legacy'
+                ELSE 'complete' END AS outcome")
+            ->groupBy('outcome')->pluck('amount', 'outcome');
+
+        foreach (['complete', 'incomplete', 'skipped', 'cancelled', 'legacy'] as $outcome) {
+            $metrics->add('publications', 'Current publication plans by task completion, not remote verification.',
+                (int) ($rows[$outcome] ?? 0), compact('outcome'));
         }
     }
 

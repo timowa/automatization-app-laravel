@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Enums\PublicationTaskStatus;
 use App\Jobs\UploadVkImagesJob;
 use App\Models\Agent;
+use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Services\Monitoring\PublicationObserver;
@@ -124,6 +125,26 @@ final class MetricsTest extends TestCase
         foreach (PublicationTaskStatus::cases() as $status) {
             $this->assertStringContainsString('vk19_publication_tasks{type="vk_post",status="'.$status->value.'"} 1', $text);
         }
+    }
+
+    public function test_completed_plans_are_counted_once_and_missing_tasks_are_not_successes(): void
+    {
+        $full = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
+        $partial = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
+        $legacy = Publication::factory()->create();
+        foreach ([$full, $partial, $legacy] as $run) {
+            PublicationTask::factory()->for($run)->withStatus(PublicationTaskStatus::SUCCESS)->create(['action_key' => 'a']);
+        }
+        PublicationTask::factory()->for($full)->withStatus(PublicationTaskStatus::SKIPPED)->create(['action_key' => 'b']);
+        PublicationTask::factory()->withStatus(PublicationTaskStatus::CANCELLED)->create();
+        Publication::factory()->create(['state' => 'skipped']);
+        Publication::factory()->create(['state' => 'planning_failed']);
+        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_publications{outcome="complete"} 1', false)
+            ->assertSee('vk19_publications{outcome="incomplete"} 2', false)
+            ->assertSee('vk19_publications{outcome="legacy"} 1', false)
+            ->assertSee('vk19_publications{outcome="skipped"} 1', false)
+            ->assertSee('vk19_publications{outcome="cancelled"} 1', false);
     }
 
     public function test_webhook_journal_links_requests_and_results_without_exporting_private_fields(): void
