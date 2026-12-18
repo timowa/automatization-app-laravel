@@ -20,6 +20,7 @@ final class MonitorWebhook
         if (config('metrics.token', '') !== '') {
             $request->attributes->set('monitoring.start', hrtime(true));
             $request->attributes->set(PublicationObserver::OFFERS, new ArrayObject);
+            $request->attributes->set(WebhookJournal::VALIDATION, new ArrayObject);
         }
 
         return $next($request);

@@ -16,6 +16,20 @@ class DailyReportCommand extends Command
 
     public function handle(VkApiService $vkApi): int
     {
+        $token = filled(config('vk.notify_group_token'));
+        $recipients = filled(config('vk.notify_peer_ids'));
+        if (! $token && ! $recipients) {
+            $this->info('Отправка ежедневного отчёта отключена.');
+
+            return self::SUCCESS;
+        }
+        if (! $token || ! $recipients) {
+            $this->error('Настройки отправки ежедневного отчёта заполнены не полностью.');
+            Log::channel('vk-notifications')->warning('Неполная настройка ежедневного отчёта');
+
+            return self::FAILURE;
+        }
+
         $offersCount = DB::table('offers')->where('created_at', '>=', now()->subDay())->count();
         $postsCount = DB::table('vk_posts')->where('posted_at', '>=', now()->subDay())->count();
         $errorsCount = DB::table('publication_tasks')->where('status', 'failed')->where('updated_at', '>=', now()->subDay())->count();
@@ -29,8 +43,11 @@ class DailyReportCommand extends Command
             $vkApi->sendTechMessage($text);
             Log::channel('job')->info('Ежедневный отчёт отправлен');
         } catch (\Throwable $e) {
-            Log::channel('vk-notifications')->error($e->getMessage());
+            Log::channel('vk-notifications')->error('Не удалось отправить отчёт', ['error_type' => $e::class]);
             Log::channel('job')->warning('Ошибка отправки ежедневного отчёта');
+            $this->error('Не удалось отправить ежедневный отчёт.');
+
+            return self::FAILURE;
         }
 
         $this->info('Ежедневный отчёт отправлен');

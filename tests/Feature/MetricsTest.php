@@ -64,6 +64,20 @@ final class MetricsTest extends TestCase
         $this->assertSame([], File::files($this->path));
     }
 
+    public function test_validation_logs_only_schema_fields_and_rule_names(): void
+    {
+        $this->withToken('webhook-secret')->postJson('/offer', ['offers' => [[
+            'code' => 'PRIVATE123', 'price' => 'SECRET_PRICE', 'agent' => ['phone' => 'secret_phone'],
+            'photos' => [['url' => ['secret_url']]], 'status' => 'актив',
+        ]]])->assertUnprocessable();
+        $log = File::get($this->path.'/events.log');
+        $this->assertStringContainsString('offers.*.price.Numeric', $log);
+        $this->assertStringContainsString('offers.*.photos.*.url.String', $log);
+        foreach (['PRIVATE123', 'SECRET_PRICE', 'secret_phone', 'secret_url'] as $value) {
+            $this->assertStringNotContainsString($value, $log);
+        }
+    }
+
     public function test_queue_and_task_snapshots_are_read_only_and_have_bounded_labels(): void
     {
         $this->freezeTime();

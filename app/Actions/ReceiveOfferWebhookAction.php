@@ -76,6 +76,13 @@ class ReceiveOfferWebhookAction
         $history = OfferSnapshots::accepted()->where('code', $data->code)->where('is_draft', false);
         $previousId = (clone $history)->latest('id')->value('id');
 
+        // За время валидации мог прийти другой запрос с тем же кодом.
+        if ($data->price === null && ($previousId !== null || $data->status !== OfferStatus::ACTIVE)) {
+            return $this->persistSkippedOffer(
+                $this->offerParser->buildSkippedOfferData($payload, 'Цена не указана для обновления объекта')
+            );
+        }
+
         if ($previousId === null && $data->status === OfferStatus::ACTIVE
             && $data->imageUrls === [] && $data->videoUrls === []) {
             $draft = $this->persistOffer($data, draft: true);
@@ -114,6 +121,9 @@ class ReceiveOfferWebhookAction
     ): Offer {
         return DB::transaction(function () use ($offerData, $postingPending, $previousId, $draft, $duplicatePayload): Offer {
             $offer = new Offer($offerData->getArray());
+            if ($offerData->price === null && ($draft || $postingPending)) {
+                $offer->price = 0;
+            }
             if ($duplicatePayload !== null) {
                 $offer->skip_reason = self::SKIP_REASON_DUPLICATE;
                 $offer->payload = $duplicatePayload;
