@@ -10,6 +10,7 @@ use App\Enums\City;
 use App\Enums\Deal;
 use App\Enums\OfferStatus;
 use App\Enums\PublicationTaskStatus;
+use App\Helpers\PublicationTaskDependencyResolver;
 use App\Models\Agent;
 use App\Models\Offer;
 use App\Services\OfferHealthStatusResolver;
@@ -224,11 +225,14 @@ class OfferAdminController extends Controller
      */
     private function serializeTasks(Offer $offer, PublicationTaskErrorPresenter $errorPresenter, array $channelResults): array
     {
-        $tasks = $offer->publications->flatMap(fn ($publication) => $publication->tasks)
+        $dependencies = new PublicationTaskDependencyResolver;
+        $index = $offer->publications->flatMap(fn ($publication) => $publication->tasks)->keyBy('id');
+        $tasks = $index
             ->sortBy('id')
             ->values()
-            ->map(function ($task) use ($errorPresenter): array {
+            ->map(function ($task) use ($errorPresenter, $dependencies, $index): array {
                 $statusLabel = $this->taskStatusLabel($task->status);
+                $blocked = $task->status === PublicationTaskStatus::WAITING ? $dependencies->blocker($task, $index) : null;
                 $tooltip = match ($task->status) {
                     PublicationTaskStatus::FAILED => $errorPresenter->present($task->error),
                     PublicationTaskStatus::SUCCESS => 'Успешно',
@@ -241,8 +245,8 @@ class OfferAdminController extends Controller
                     'title' => $task->type->label().($task->destination && $task->destination !== 'profile' ? ' — '.$task->destination : ''),
                     'status' => $task->status->value,
                     'status_label' => $statusLabel,
-                    'tooltip' => $tooltip,
-                    'error' => $task->error === null ? null : $errorPresenter->present($task->error),
+                    'tooltip' => $blocked ?? $tooltip,
+                    'error' => $blocked ?? ($task->error === null ? null : $errorPresenter->present($task->error)),
                     'finished_at' => formatUiDate($task->updated_at ?? $task->created_at),
                 ];
             })

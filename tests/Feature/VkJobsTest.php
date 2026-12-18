@@ -140,7 +140,7 @@ class VkJobsTest extends TestCase
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
-        $this->assertStringContainsString('токен', $task->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $task->error ?? '');
     }
 
     public function test_create_vk_post_job_sets_failed_on_vk_api_exception(): void
@@ -571,7 +571,7 @@ class VkJobsTest extends TestCase
 
         $likeTask = $likeTask->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $likeTask->status);
-        $this->assertStringContainsString('токен', $likeTask->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $likeTask->error ?? '');
     }
 
     public function test_create_vk_like_job_sets_failed_on_vk_api_exception(): void
@@ -1061,7 +1061,7 @@ class VkJobsTest extends TestCase
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
-        $this->assertStringContainsString('токен', $task->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $task->error ?? '');
     }
 
     public function test_upload_vk_images_job_defers_on_flood_control(): void

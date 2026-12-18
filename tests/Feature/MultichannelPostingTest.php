@@ -360,7 +360,7 @@ it('logs the OK API error and publication context without the access token', fun
     $records = $log->getRecords();
 
     expect(postingState($run))->toBe('failed')
-        ->and($run->tasks()->first()->error)->toBe('Не удалось отправить публикацию')
+        ->and($run->tasks()->first()->error)->toBe(\App\Services\Ok\OkPublicationAccess::RECONNECT)
         ->and($records)->toHaveCount(1)
         ->and($records[0]->context)->toMatchArray([
             'publication_id' => $run->id,

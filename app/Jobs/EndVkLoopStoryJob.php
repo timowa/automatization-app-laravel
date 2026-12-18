@@ -56,7 +56,7 @@ class EndVkLoopStoryJob implements ShouldQueue
             VkLoopStory::query()
                 ->whereIn('offer_id', $offerIds)
                 ->where('is_active', true)
-                ->update(['is_active' => false]);
+                ->update(['is_active' => false, 'next_attempt_at' => null]);
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 

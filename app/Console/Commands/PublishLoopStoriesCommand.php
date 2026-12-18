@@ -36,13 +36,15 @@ class PublishLoopStoriesCommand extends Command
     {
         $threshold = Carbon::now()->subDays(3);
 
-        $loopStories = VkLoopStory::query()
+        $due = VkLoopStory::query()
             ->where('is_active', true)
             ->where(function ($query) use ($threshold): void {
-                $query->whereNull('last_published_at')
-                    ->orWhere('last_published_at', '<', $threshold);
-            })
-            ->get();
+                $query->where('next_attempt_at', '<=', now())
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('next_attempt_at')
+                        ->where(fn ($last) => $last->whereNull('last_published_at')
+                            ->orWhere('last_published_at', '<=', $threshold)));
+            });
+        $loopStories = (clone $due)->get();
 
         if ($loopStories->isEmpty()) {
             $this->info('Нет активных loop-историй для публикации');
@@ -57,9 +59,9 @@ class PublishLoopStoriesCommand extends Command
                     continue;
                 }
 
-                if (OfferSnapshots::archivedSince($offer)) {
-                    $loopStory->update(['is_active' => false]);
-                    Log::channel('job')->info('Повтор истории остановлен после переноса в архив', [
+                if (OfferSnapshots::archivedSince($offer) || OfferSnapshots::superseded($offer)) {
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
+                    Log::channel('job')->info('Повтор истории остановлен после изменения объекта', [
                         'offer_id' => $offer->id,
                     ]);
 
@@ -67,7 +69,7 @@ class PublishLoopStoriesCommand extends Command
                 }
 
                 if ($channels->disabledReason('vk', $offer->agent) !== null) {
-                    $loopStory->update(['is_active' => false]);
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('job')->warning('Повторная публикация истории остановлена: автопубликация выключена', [
                         'offer_id' => $offer->id,
                         'loop_story_id' => $loopStory->id,
@@ -76,9 +78,16 @@ class PublishLoopStoriesCommand extends Command
                     continue;
                 }
 
+                // Резервируем попытку до следующего ежедневного запуска, включая обрыв процесса.
+                if (! (clone $due)->whereKey($loopStory->id)->update([
+                    'last_attempt_at' => now(), 'next_attempt_at' => now()->addDay()->setTime(10, 0),
+                ])) {
+                    continue;
+                }
+
                 $post = VkWallPost::where('offer_id', $offer->id)->first();
                 if (! $post) {
-                    $loopStory->update(['is_active' => false]);
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('job')->warning('Повторная публикация истории остановлена: пост не найден', [
                         'offer_id' => $offer->id,
                         'loop_story_id' => $loopStory->id,
@@ -96,8 +105,6 @@ class PublishLoopStoriesCommand extends Command
                         'loop_story_id' => $loopStory->id,
                         'offer_id' => $offer->id,
                     ]);
-                    $loopStory->update(['last_published_at' => now()]);
-
                     continue;
                 }
 
@@ -106,8 +113,7 @@ class PublishLoopStoriesCommand extends Command
                 try {
                     $postExists = $vkApi->wallPostExists($post->getFullId());
                 } catch (\Throwable $e) {
-                    $loopStory->update(['is_active' => false]);
-                    Log::channel('job')->warning('Повторная публикация истории остановлена: не удалось проверить пост', [
+                    Log::channel('job')->warning('Повторная публикация истории отложена: не удалось проверить пост', [
                         'loop_story_id' => $loopStory->id,
                         'post_id' => $post->id,
                     ]);
@@ -125,7 +131,7 @@ class PublishLoopStoriesCommand extends Command
                         'post_id' => $post->id,
                         'loop_story_id' => $loopStory->id,
                     ]);
-                    $loopStory->update(['is_active' => false]);
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
 
                     continue;
                 }
@@ -136,8 +142,8 @@ class PublishLoopStoriesCommand extends Command
 
                 try {
                     $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image, function () use ($loopStory, $offer): void {
-                        if (! $loopStory->refresh()->is_active || OfferSnapshots::archivedSince($offer)) {
-                            $loopStory->update(['is_active' => false]);
+                        if (! $loopStory->refresh()->is_active || OfferSnapshots::archivedSince($offer) || OfferSnapshots::superseded($offer)) {
+                            $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                             throw new StoryPublicationSkippedException('Цикл историй уже остановлен');
                         }
                     });
@@ -154,7 +160,7 @@ class PublishLoopStoriesCommand extends Command
                     }
                 }
 
-                $loopStory->update(['last_published_at' => now()]);
+                $loopStory->update(['last_published_at' => now(), 'next_attempt_at' => now()->addDays(3)->setTime(10, 0)]);
 
                 Log::channel('job')->info('Loop-история переопубликована', [
                     'offer_id' => $offer->id,
@@ -162,13 +168,13 @@ class PublishLoopStoriesCommand extends Command
                 ]);
             } catch (\Throwable $e) {
                 if ($e instanceof VkStorySaveOutcomeUnknownException) {
-                    $loopStory->update(['is_active' => false]);
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('vk-stories')->warning($e->getMessage(), ['loop_story_id' => $loopStory->id]);
                     Log::channel('job')->warning('Повтор истории приостановлен до проверки результата', [
                         'loop_story_id' => $loopStory->id,
                     ]);
                 } elseif ($this->shouldStopLoop($e)) {
-                    $loopStory->update(['is_active' => false]);
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
                         'loop_story_id' => $loopStory->id,
                     ]);
@@ -178,7 +184,7 @@ class PublishLoopStoriesCommand extends Command
                 } elseif ($e instanceof StoryPublicationSkippedException && ! $loopStory->is_active) {
                     continue;
                 } elseif ($this->shouldPostponeLoopRetry($e)) {
-                    $loopStory->update(['last_published_at' => now()]);
+                    $loopStory->update(['next_attempt_at' => now()->addDays(3)->setTime(10, 0)]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
                         'loop_story_id' => $loopStory->id,
                     ]);

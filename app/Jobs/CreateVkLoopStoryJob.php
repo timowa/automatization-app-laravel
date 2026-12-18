@@ -141,6 +141,8 @@ class CreateVkLoopStoryJob implements ShouldQueue
                         'task_id' => $this->taskId,
                         'is_active' => true,
                         'last_published_at' => $publishedAt,
+                        'last_attempt_at' => $publishedAt,
+                        'next_attempt_at' => \Illuminate\Support\Carbon::parse($publishedAt)->addDays(3),
                     ]
                 );
                 // Завершение цикла могло отработать, пока ВК подтверждал публикацию.

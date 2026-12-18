@@ -10,6 +10,7 @@ use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Ok\UnconfirmedOkPublication;
+use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
 use App\Services\Posting\PostingTaskGate;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -74,6 +75,9 @@ class ExecuteChannelTaskJob implements ShouldQueue
             $reason = $e instanceof UnconfirmedOkPublication
                 ? 'Одноклассники не подтвердили отправку. Проверьте личную страницу агента.'
                 : 'Не удалось отправить публикацию';
+            if ($publication->channel === 'ok' && $e instanceof ApiException) {
+                $reason = (new OkPublicationAccess)->record($task, $e) ?? $reason;
+            }
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
             Log::channel('job')->warning('Ошибка отправки публикации', ['task_id' => $task->id]);
             $error = $e instanceof UnconfirmedOkPublication && $e->getPrevious() instanceof SdkException ? $e->getPrevious() : $e;

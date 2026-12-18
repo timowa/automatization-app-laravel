@@ -50,4 +50,16 @@ final class OfferSnapshots
             ->where('snapshot.id', '>', $offer->id)
             ->where('snapshot.status', OfferStatus::ARCHIVE->value)->exists();
     }
+
+    public static function superseded(Offer $offer): bool
+    {
+        $latest = self::accepted()->where('snapshot.code', $offer->code)
+            ->where('snapshot.id', '>', $offer->id)->latest('snapshot.id')
+            ->first(['snapshot.agent_id', 'snapshot.status', 'snapshot.deal', 'snapshot.price']);
+
+        return $latest !== null && ((int) $latest->agent_id !== (int) $offer->agent_id
+            || (int) $latest->status !== (int) $offer->status
+            || (int) $latest->deal !== (int) $offer->deal
+            || (int) $latest->price !== (int) $offer->price);
+    }
 }

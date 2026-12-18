@@ -483,7 +483,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         ${taskChannelIcons.get(task.channel) ?? ''}
                         <span>${escapeAttr(task.title)}</span>
                     </div>
-                    ${task.channel !== 'vk' && task.error ? `<div class="mt-1 text-xs text-gray-600">${escapeAttr(task.error)}</div>` : ''}
+                    ${task.error ? `<div class="mt-1 text-xs text-gray-600">${escapeAttr(task.error)}</div>` : ''}
                 </td>
                 <td class="px-2 py-1 text-gray-600">${escapeAttr(task.status_label)}</td>
                 <td class="px-2 py-1 whitespace-nowrap">${escapeAttr(task.finished_at)}</td>

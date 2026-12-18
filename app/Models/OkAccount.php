@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class OkAccount extends Model
 {
-    protected $fillable = ['agent_id', 'profile_id', 'access_token', 'refresh_token', 'expires_at'];
+    protected $fillable = ['agent_id', 'profile_id', 'access_token', 'refresh_token', 'expires_at', 'denied_actions'];
 
     protected $hidden = ['access_token', 'refresh_token'];
 
@@ -18,6 +18,7 @@ class OkAccount extends Model
             'access_token' => 'encrypted',
             'refresh_token' => 'encrypted',
             'expires_at' => 'datetime',
+            'denied_actions' => 'array',
         ];
     }
 }

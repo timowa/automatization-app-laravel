@@ -9,6 +9,7 @@ use App\Enums\ScenarioType;
 use App\Models\Offer;
 use App\Models\PublicationTask;
 use App\Services\Ok\OkProfilePublisher;
+use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -36,7 +37,8 @@ final class PublishOkLoopMoments extends Command
                 DB::transaction(function () use ($candidate, $channels, $publisher) {
                     $task = PublicationTask::lockForUpdate()->find($candidate->id);
                     $offer = $task?->publication?->offer;
-                    if (! $offer || $channels->unavailableReason('ok', $offer->agent) !== null) {
+                    if (! $offer || $channels->unavailableReason('ok', $offer->agent) !== null
+                        || (new OkPublicationAccess)->reason($task) !== null) {
                         return;
                     }
                     $later = Offer::where('code', $offer->code)->where('id', '>', $offer->id);

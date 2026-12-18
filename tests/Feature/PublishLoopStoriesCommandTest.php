@@ -90,8 +90,9 @@ class PublishLoopStoriesCommandTest extends TestCase
         $this->artisan('vk:publish-loop-stories')->assertSuccessful();
 
         $story = $story->fresh();
-        $this->assertNotNull($story->last_published_at);
-        $this->assertTrue($story->last_published_at->greaterThan(Carbon::now()->subMinute()));
+        $this->assertNull($story->last_published_at);
+        $this->assertNotNull($story->last_attempt_at);
+        $this->assertTrue($story->next_attempt_at->isSameDay(now()->addDays(3)));
         $this->assertTrue($story->is_active);
         $this->assertEmpty(array_filter($vkApi->calls, fn (array $call): bool => $call['method'] === 'storiesPost'));
     }
@@ -117,7 +118,9 @@ class PublishLoopStoriesCommandTest extends TestCase
         $this->artisan('vk:publish-loop-stories')->assertSuccessful();
 
         $story = $story->fresh();
-        $this->assertNotNull($story->last_published_at);
+        $this->assertNull($story->last_published_at);
+        $this->assertNotNull($story->last_attempt_at);
+        $this->assertTrue($story->next_attempt_at->isTomorrow());
         $this->assertTrue($story->is_active);
         $this->assertEmpty(array_filter($vkApi->calls, fn (array $call): bool => $call['method'] === 'storiesPost'));
     }
@@ -227,7 +230,7 @@ class PublishLoopStoriesCommandTest extends TestCase
         $this->assertEmpty(array_filter($vkApi->calls, fn (array $call): bool => $call['method'] === 'storiesPost'));
     }
 
-    public function test_command_stops_loop_when_wall_post_check_fails(): void
+    public function test_command_postpones_loop_when_wall_post_check_fails(): void
     {
         $offer = Offer::factory()->create();
         VkUser::factory()->create(['agent_id' => $offer->agent_id]);
@@ -245,7 +248,8 @@ class PublishLoopStoriesCommandTest extends TestCase
         $this->artisan('vk:publish-loop-stories')->assertSuccessful();
 
         $story = $story->fresh();
-        $this->assertFalse($story->is_active);
+        $this->assertTrue($story->is_active);
+        $this->assertTrue($story->next_attempt_at->isTomorrow());
         $this->assertNull($story->last_published_at);
     }
 

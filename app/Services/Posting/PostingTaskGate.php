@@ -6,8 +6,10 @@ namespace App\Services\Posting;
 
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
+use App\Helpers\PublicationTaskDependencyResolver;
 use App\Models\PublicationTask;
 use App\Services\OfferSnapshots;
+use App\Services\Ok\OkPublicationAccess;
 use Illuminate\Support\Facades\Log;
 
 final class PostingTaskGate
@@ -25,11 +27,38 @@ final class PostingTaskGate
             return 'Объект перенесён в архив. Публикация истории остановлена.';
         }
 
-        return $this->channels->disabledReason($task->publication->channel, $task->publication?->offer?->agent);
+        $offer = $task->publication->offer;
+        $channel = $task->publication->channel;
+        $agent = $offer?->agent;
+        if ($reason = $this->channels->disabledReason($channel, $agent)) {
+            return $reason;
+        }
+        if ($offer && ($offer->is_draft || OfferSnapshots::superseded($offer))) {
+            return 'Отправка отменена. Данные объекта изменились или ещё не готовы.';
+        }
+        if ($reason = (new PublicationTaskDependencyResolver)->blocker($task)) {
+            return $reason;
+        }
+        if ($channel === 'ok') {
+            return (new OkPublicationAccess)->reason($task);
+        }
+        if ($channel === 'vk') {
+            $user = $agent?->vkUser;
+            if (! $user || ! $user->is_token_available || blank($user->getToken())) {
+                return 'Нет доступа к странице. Агенту нужно заново подключить ВКонтакте.';
+            }
+        }
+
+        return null;
     }
 
     public function check(PublicationTask $task): bool
     {
+        if ($task->dependent_task_id && (new PublicationTaskDependencyResolver)->blocker($task) !== null) {
+            $task->update(['status' => PublicationTaskStatus::WAITING]);
+
+            return false;
+        }
         $reason = $this->reason($task);
         if ($reason === null) {
             return true;
