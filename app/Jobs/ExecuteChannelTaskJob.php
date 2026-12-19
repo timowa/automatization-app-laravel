@@ -14,6 +14,7 @@ use App\Services\Ok\UnconfirmedOkPublication;
 use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
 use App\Services\Posting\PostingTaskGate;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,9 @@ class ExecuteChannelTaskJob implements ShouldQueue
         $publication = $task->publication;
         $offer = $publication->offer;
         try {
+            if (isset($task->result['recovery'])) {
+                RecoveryMedia::verified($offer, $task);
+            }
             $handler = $channels->handler($publication->channel);
             $reason = $channels->unavailableReason($publication->channel, $offer->agent);
             if ($reason !== null || ! $handler?->supports($task->operation)) {

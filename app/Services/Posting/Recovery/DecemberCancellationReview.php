@@ -94,7 +94,7 @@ final class DecemberCancellationReview
             if ($extra) {
                 throw new DomainException("Обнаружена дополнительная зависимая задача №{$extra->id}.");
             }
-            $this->checkQueue($ids);
+            RecoveryQueue::ensureEmptyFor($ids);
         }
 
         return [
@@ -152,19 +152,5 @@ final class DecemberCancellationReview
     private function table(string $table, bool $lock): Builder
     {
         return DB::table($table)->when($lock, fn ($q) => $q->lockForUpdate())->orderBy('id');
-    }
-
-    private function checkQueue(array $ids): void
-    {
-        // Не десериализуем задания и не выводим их содержимое. Учитываем также отложенные повторы.
-        $queue = config('queue.connections.database');
-        $jobs = DB::connection($queue['connection'])->table($queue['table'])->where('payload', 'like', '%taskId%');
-        foreach ($jobs->select('payload')->cursor() as $row) {
-            $command = json_decode($row->payload, true)['data']['command'] ?? '';
-            if (is_string($command) && preg_match('/taskId";i:(\d+);/', $command, $match)
-                && in_array((int) $match[1], $ids, true)) {
-                throw new DomainException("В очереди есть задание для задачи №{$match[1]}.");
-            }
-        }
     }
 }

@@ -18,6 +18,7 @@ use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\VkCreationAttempt;
 use App\Services\Vk\WallPost\VkPostContextFactory;
@@ -83,7 +84,12 @@ class CreateVkProductJob implements ShouldQueue
                 throw new NotFoundException('Для агента не задан токен');
             }
 
+            $review = $task->result['recovery'] ?? null;
+            $photos = $review ? RecoveryMedia::verified($offer, $task, $post) : null;
             $offerCity = $offer->city();
+            if ($review && (! $offerCity || empty($review['groups']))) {
+                throw new \DomainException('Не определены проверенные группы товара.');
+            }
             if ($offerCity === null) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: у оффера не указан город', [
@@ -96,6 +102,9 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
+            if ($review && array_diff(array_keys($review['groups']), $cityGroupIds)) {
+                throw new \DomainException('Состав групп изменился после проверки.');
+            }
             if ($cityGroupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
@@ -109,6 +118,9 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $vkApi->setToken($vkUser->getToken());
+            if ($review && ! $vkApi->wallPostExists($post->getFullId())) {
+                throw new \DomainException('Исходный пост недоступен.');
+            }
 
             $context = (new VkPostContextFactory)->getContext($offer->id);
 
@@ -119,6 +131,13 @@ class CreateVkProductJob implements ShouldQueue
 
             $vkGroupIds = $vkApi->getGroupsWithMarketForUser((int) $vkUser->vk_user_id);
             $groupIds = array_values(array_intersect($cityGroupIds, $vkGroupIds));
+            if ($review) {
+                $selected = array_keys($review['groups']);
+                if (array_diff($selected, $groupIds)) {
+                    throw new \DomainException('Недостаточно прав для проверенного списка групп.');
+                }
+                $groupIds = $selected;
+            }
 
             if (empty($groupIds)) {
                 throw new NotFoundException('Нет доступных групп с товарами. Проверьте права агента ВКонтакте.');
@@ -131,7 +150,10 @@ class CreateVkProductJob implements ShouldQueue
                 $groupId = (int) $groupId;
 
                 try {
-                    $alreadyCreated = VkProduct::query()
+                    if ($review && RecoveryMedia::productExists($offer, $task, $groupId)) {
+                        continue;
+                    }
+                    $alreadyCreated = ! $review && VkProduct::query()
                         ->where('offer_id', $offer->id)
                         ->where('group_id', $groupId)
                         ->where(function ($query): void {
@@ -145,7 +167,7 @@ class CreateVkProductJob implements ShouldQueue
                     $destination = 'product_'.$groupId;
                     $productId = $attempt->confirmed($destination);
                     if ($productId === null) {
-                        $imageUrls = $offer->images->pluck('original_url')->toArray();
+                        $imageUrls = $photos ?? $offer->images->pluck('original_url')->toArray();
                         $photoIds = $vkApi->uploadMarketPhoto($groupId, $imageUrls);
                         if (! $this->hasMainPhoto($photoIds)) {
                             $failedGroups[] = $groupId;
@@ -158,6 +180,12 @@ class CreateVkProductJob implements ShouldQueue
                             continue;
                         }
 
+                        if ($review) {
+                            RecoveryMedia::verified($offer->fresh(), $task, $post->fresh());
+                            if (RecoveryMedia::productExists($offer, $task, $groupId)) {
+                                continue;
+                            }
+                        }
                         $productId = $attempt->create($destination, fn (): ?int => $this->productIdFromResult(
                             $vkApi->createProductsBatch($groupId, $name, $description, $price, $categoryId, $photoIds)
                         ));
@@ -171,7 +199,7 @@ class CreateVkProductJob implements ShouldQueue
                         'task_id' => $this->taskId,
                     ]);
                 } catch (\Throwable $th) {
-                    if (VkApiErrorInspector::isFlood($th)) {
+                    if (($review && $th instanceof \DomainException) || VkApiErrorInspector::isFlood($th)) {
                         throw $th;
                     }
 

@@ -12,6 +12,7 @@ use App\Models\PublicationTask;
 use App\Services\Ok\OkProfilePublisher;
 use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,9 @@ final class PublishOkLoopMoments extends Command
                             ->orWhereHas('publications', fn ($tasks) => $tasks->where('channel', 'ok')->whereHas('tasks', fn ($tasks) => $tasks->where('operation', 'post')->where('status', 'success')));
                     })->exists()) {
                         return;
+                    }
+                    if (isset($results['recovery'])) {
+                        RecoveryMedia::verified($offer, $task);
                     }
                     $legacyId = $task->publication->metadata['legacy_run_id'] ?? null;
                     $key = $legacyId !== null ? "ok-loop:{$legacyId}:{$last->timestamp}" : "ok-loop-task:{$task->id}:{$last->timestamp}";

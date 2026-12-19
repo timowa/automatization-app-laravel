@@ -15,6 +15,7 @@ use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Services\OfferSnapshots;
 use App\Services\Posting\ChannelRegistry;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use App\Services\Vk\Stories\Templates\RentStoriesTemplate;
 use App\Services\Vk\Stories\Templates\SaleStoriesTemplate;
 use App\Services\Vk\Stories\VkStoriesContext;
@@ -109,6 +110,8 @@ class PublishLoopStoriesCommand extends Command
                     continue;
                 }
 
+                $recovery = isset($loopStory->task?->result['recovery']);
+                $photos = $recovery ? RecoveryMedia::verified($offer, $loopStory->task, $post) : null;
                 $vkApi->setToken($vkUser->getToken());
 
                 try {
@@ -138,14 +141,20 @@ class PublishLoopStoriesCommand extends Command
                 }
 
                 $context = (new VkStoriesContextFactory)->getContext((int) $post->id);
+                if ($photos !== null) {
+                    $context->image = $photos[0];
+                }
                 $template = $this->resolveTemplate($context);
                 $image = app(VkStoriesGenerator::class)->generate($context, $template);
 
                 try {
-                    $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image, function () use ($loopStory, $offer): void {
+                    $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image, function () use ($loopStory, $offer, $post, $recovery): void {
                         if (! $loopStory->refresh()->is_active || OfferSnapshots::archivedSince($offer) || OfferSnapshots::superseded($offer)) {
                             $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                             throw new StoryPublicationSkippedException('Цикл историй уже остановлен');
+                        }
+                        if ($recovery) {
+                            RecoveryMedia::verified($offer->fresh(), $loopStory->task, $post->fresh());
                         }
                     });
 
@@ -168,7 +177,12 @@ class PublishLoopStoriesCommand extends Command
                     'post_id' => $post->id,
                 ]);
             } catch (\Throwable $e) {
-                if ($e instanceof VkStorySaveOutcomeUnknownException) {
+                if ($e instanceof \DomainException && isset($loopStory->task?->result['recovery'])) {
+                    $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
+                    Log::channel('vk-stories')->warning('Данные восстановленного цикла изменились. Нужна сверка.', [
+                        'loop_story_id' => $loopStory->id,
+                    ]);
+                } elseif ($e instanceof VkStorySaveOutcomeUnknownException) {
                     $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('vk-stories')->warning($e->getMessage(), ['loop_story_id' => $loopStory->id]);
                     Log::channel('job')->warning('Повтор истории приостановлен до проверки результата', [
