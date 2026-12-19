@@ -19,11 +19,12 @@ jobs:
           password: ${{ secrets.SSH_PASSWORD }}
           port: 22
           script: |
+            set -e
             cd /opt/automatization-app/automatization-app-laravel
-
-
             git fetch origin
-            git reset --hard origin/master
+            test "$(git rev-parse origin/master)" = "${{ github.sha }}"
+            git merge --ff-only origin/master
+            test "$(git rev-parse HEAD)" = "${{ github.sha }}"
 
             docker exec vk19-app composer install \
               --no-interaction \
@@ -37,6 +38,127 @@ jobs:
             docker exec vk19-app php artisan migrate --force
             docker exec vk19-app php artisan optimize:clear
             docker exec vk19-app php artisan optimize
-            docker exec vk19-app php artisan vk:notify-changelog
+            if [ "${{ contains(github.event.head_commit.message, '[no notify]') }}" != true ]; then
+              docker exec vk19-app php artisan vk:notify-changelog
+            fi
 
             docker exec vk19-app php artisan queue:restart
+            echo "RELEASE $(git rev-parse HEAD)"
+
+      - name: Verify December release without modifying tasks
+        if: contains(github.event.head_commit.message, '[review-december]')
+        uses: appleboy/ssh-action@v1
+        with:
+          host: 24it.biz
+          username: sftpuser
+          password: ${{ secrets.SSH_PASSWORD }}
+          port: 22
+          command_timeout: 12m
+          script: |
+            set -eu
+            cd /opt/automatization-app/automatization-app-laravel
+            test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+            for name in app mysql nginx scheduler queue; do
+              test "$(docker inspect -f '{{.State.Running}}' vk19-$name)" = true
+              echo "CHECK $name running"
+            done
+            test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' https://24it.biz/up)" = 200
+            echo "CHECK Laravel HTTP 200"
+            monitor=/opt/automatization-app/automatization-app-monitoring
+            target=2de55195cde928c2c3f038f2db9874e93cdef8da
+            ready=0
+            for i in $(seq 1 36); do
+              rev=$(git -c safe.directory="$monitor" -C "$monitor" rev-parse HEAD 2>/dev/null || true)
+              branch=$(git -c safe.directory="$monitor" -C "$monitor" branch --show-current 2>/dev/null || true)
+              if [ "$rev" = "$target" ] && [ "$branch" = master ]; then
+                ready=1
+                break
+              fi
+              if [ -r "$monitor/runtime/rejected-revision" ] && [ "$(cat "$monitor/runtime/rejected-revision")" = "$target" ]; then
+                echo "CHECK monitoring rejected"
+                break
+              fi
+              if [ -z "$rev" ]; then break; fi
+              sleep 10
+            done
+            echo "CHECK monitoring revision=$rev branch=$branch"
+            systemctl is-active vk19-monitoring.timer || true
+            docker ps --format '{{.Names}} {{.Status}}' | grep -E '^(app-monitoring-|vk19-(app|nginx|queue|scheduler|mysql|monitoring-))' || true
+            if docker exec app-monitoring-grafana-1 curl -fsS --max-time 10 http://127.0.0.1:3000/api/health | python3 -c 'import json,sys; assert json.load(sys.stdin)["database"]=="ok"'; then
+              echo "CHECK Grafana database ok"
+            else ready=0; fi
+            if docker exec app-monitoring-grafana-1 curl -fsS --max-time 10 http://loki:3100/ready; then
+              echo "CHECK Loki ready"
+            else ready=0; fi
+            if ! python3 - <<'PY'
+            import json, subprocess, urllib.parse
+            def query(expr):
+                url="http://prometheus:9090/api/v1/query?"+urllib.parse.urlencode({"query":expr})
+                response=json.loads(subprocess.check_output(["docker","exec","app-monitoring-grafana-1","curl","-fsS","--max-time","15",url]))
+                assert response["status"]=="success"
+                return response["data"]["result"]
+            targets=query("up")
+            print("CHECK Prometheus targets", len(targets), "up", sum(t["value"][1]=="1" for t in targets))
+            for metric in ("vk19_publications","vk19_publication_delays","vk19_publication_oldest_delay_seconds"):
+                print("CHECK",metric,"series",len(query(metric)))
+            assert targets and all(t["value"][1]=="1" for t in targets)
+            assert len(query("vk19_publications"))>=5 and len(query("vk19_publication_delays"))>=4 and len(query("vk19_publication_oldest_delay_seconds"))>=4
+            PY
+            then ready=0; fi
+            if [ "$ready" = 1 ]; then
+              (cd "$monitor" && python3 scripts/check-dashboard.py --live >/dev/null) && echo "CHECK dashboard queries ok" || ready=0
+            fi
+            docker exec -i -u www-data vk19-app php <<'PHP'
+            <?php
+            use Illuminate\Support\Facades\Artisan;
+            use Illuminate\Support\Facades\DB;
+            require "vendor/autoload.php";
+            $app = require "bootstrap/app.php";
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            DB::statement("SET SESSION TRANSACTION READ ONLY");
+            DB::beginTransaction();
+            try {
+                $count = DB::table("migrations")->whereIn("migration", [
+                    "2026_12_17_000001_add_draft_to_offers",
+                    "2026_12_18_000001_track_publication_access_and_loop_attempts",
+                    "2026_12_18_000002_create_publication_task_cancellations_table",
+                ])->count();
+                echo "CHECK migrations=$count version=", config("changelog.current"), PHP_EOL;
+                $call = function ($command, $options = []) {
+                    $exit = Artisan::call($command, $options + ["--no-interaction" => true]);
+                    $result = json_decode(Artisan::output(), true, flags: JSON_THROW_ON_ERROR);
+                    if (!$exit && (($result["mode"] ?? "") !== "preview" || ($result["changed"] ?? 0) !== 0)) {
+                        throw new RuntimeException("Unexpected mode");
+                    }
+                    return $result;
+                };
+                $report = $call("posting:cancel-december", ["--json" => true]);
+                if (isset($report["error"])) {
+                    $ok = 0;
+                    foreach (array_keys(App\Services\Posting\Recovery\DecemberCancellationPlan::publications(null)) as $id) {
+                        $part = $call("posting:cancel-december", ["--json" => true, "--publication" => $id]);
+                        if (isset($part["error"])) {
+                            echo "PREVIEW blocked cancellation ", $id, " ", $part["error"], PHP_EOL;
+                        } else {
+                            $ok += $part["would_cancel"];
+                        }
+                    }
+                    echo "PREVIEW cancellation blocked, independently eligible=$ok", PHP_EOL;
+                } else {
+                    echo "PREVIEW cancellation ", json_encode(array_intersect_key($report, array_flip(["mode","selected","would_cancel","already_cancelled","changed"]))), PHP_EOL;
+                }
+                $review = $call("posting:review-december");
+                foreach ($review["publications"] as $row) {
+                    echo "PREVIEW review ",$row["publication"], " tasks=",count($row["tasks"]), " ", $row["blocked"] ?? "ready for manual verification", PHP_EOL;
+                }
+                echo "CHECK cancellations ledger=", DB::table("publication_task_cancellations")->count(), PHP_EOL;
+                if ($count !== 3 || count($review["publications"])!==6) {throw new RuntimeException("Incomplete checks");}
+            } catch (Throwable $e) {
+                echo "CHECK preview error ",get_class($e),PHP_EOL;
+                DB::rollBack();
+                exit(1);
+            }
+            DB::rollBack();
+            echo "CHECK previews read-only rolled back", PHP_EOL;
+            PHP
+            test "$ready" = 1
