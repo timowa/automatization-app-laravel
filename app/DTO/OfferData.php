@@ -34,6 +34,7 @@ final readonly class OfferData
         public ?array $location,
         public ?string $skipReason = null,
         public ?array $payload = null,
+        public array $videoUrls = [],
     ) {
     }
 
@@ -60,7 +61,7 @@ final readonly class OfferData
             'category' => $this->category?->value,
             'location' => $this->location,
             'skip_reason' => $this->skipReason,
-            'payload' => $this->payload,
+            'payload' => $this->payload ?? ($this->videoUrls ? ['videos' => $this->videoUrls] : null),
         ];
     }
 }

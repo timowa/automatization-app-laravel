@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\DTO\OfferData;
+use App\Enums\OfferStatus;
 use App\Events\OfferCreatedEvent;
 use App\Exceptions\OfferParserException;
 use App\Helpers\OfferParser;
 use App\Models\Offer;
 use App\Models\OfferImage;
+use App\Services\OfferSnapshots;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -46,53 +49,18 @@ class ReceiveOfferWebhookAction
                 continue;
             }
 
-            $existingOffer = DB::table('offers')
-                ->where('code', $offerData->code)
-                ->where('price', $offerData->price)
-                ->where('stage', $offerData->stage)
-                ->where('status', $offerData->status?->value)
-                ->where('agent_id', $offerData->agentId)
-                ->first();
+            // Блокировка охватывает и первую запись, когда строки объекта в БД ещё нет.
+            $offer = Cache::lock('offer:receive:'.hash('sha256', $offerData->code), 30)
+                ->block(5, fn (): Offer => $this->receiveSnapshot($offerData, $v));
 
-            if ($existingOffer) {
-                Log::channel('job')->info('Оффер с такими данными уже существует. Пропуск.', ['code' => $offerData->code]);
-                $this->persistSkippedOffer(new OfferData(
-                    offerId: $offerData->offerId,
-                    code: $offerData->code,
-                    stage: $offerData->stage,
-                    status: $offerData->status,
-                    city: $offerData->city,
-                    agentId: $offerData->agentId,
-                    price: $offerData->price,
-                    commission: $offerData->commission,
-                    deposit: $offerData->deposit,
-                    area: $offerData->area,
-                    kitchenArea: $offerData->kitchenArea,
-                    livingArea: $offerData->livingArea,
-                    rooms: $offerData->rooms,
-                    roomsOffered: $offerData->roomsOffered,
-                    floor: $offerData->floor,
-                    floors: $offerData->floors,
-                    imageUrls: $offerData->imageUrls,
-                    deal: $offerData->deal,
-                    category: $offerData->category,
-                    location: $offerData->location,
-                    skipReason: self::SKIP_REASON_DUPLICATE,
-                    payload: $v,
-                ));
+            if (! $offer->posting_pending) {
                 continue;
             }
 
-            $prevOffer = DB::table('offers')
-                ->where('code', $offerData->code)
-                ->latest('id')
-                ->first();
-
-            $offer = $this->persistOffer($offerData, true, $prevOffer?->id);
             Log::channel('job')->info('Offer created', ['code' => $offerData->code, 'id' => $offer->id]);
 
             try {
-                event(new OfferCreatedEvent($prevOffer?->id, $offer->id));
+                event(new OfferCreatedEvent($offer->posting_previous_offer_id, $offer->id));
             } catch (\Throwable $e) {
                 Log::channel('job')->warning('Обработка оффера отложена', ['offer_id' => $offer->id]);
                 Log::channel('posting')->error('Не удалось поставить обработку оффера в очередь', [
@@ -103,28 +71,67 @@ class ReceiveOfferWebhookAction
         }
     }
 
-    private function persistSkippedOffer(OfferData $offerData): Offer
+    private function receiveSnapshot(OfferData $data, array $payload): Offer
     {
-        $offer = $this->persistOffer($offerData);
+        $history = OfferSnapshots::accepted()->where('code', $data->code)->where('is_draft', false);
+        $previousId = (clone $history)->latest('id')->value('id');
+
+        // За время валидации мог прийти другой запрос с тем же кодом.
+        if ($data->price === null && ($previousId !== null || $data->status !== OfferStatus::ACTIVE)) {
+            return $this->persistSkippedOffer(
+                $this->offerParser->buildSkippedOfferData($payload, 'Цена не указана для обновления объекта')
+            );
+        }
+
+        if ($previousId === null && $data->status === OfferStatus::ACTIVE
+            && $data->imageUrls === [] && $data->videoUrls === []) {
+            $draft = $this->persistOffer($data, draft: true);
+            Log::channel('job')->info('Черновик ожидает фото или видео', ['offer_id' => $draft->id]);
+
+            return $draft;
+        }
+
+        if ($previousId !== null && $history->where('price', $data->price)
+            ->where('stage', $data->stage)->where('status', $data->status?->value)
+            ->where('agent_id', $data->agentId)->exists()) {
+            return $this->persistSkippedOffer($data, $payload);
+        }
+
+        return $this->persistOffer($data, true, $previousId);
+    }
+
+    private function persistSkippedOffer(OfferData $offerData, ?array $duplicatePayload = null): Offer
+    {
+        $offer = $this->persistOffer($offerData, duplicatePayload: $duplicatePayload);
         Log::channel('job')->info('Offer saved without tasks', [
             'code' => $offerData->code,
             'id' => $offer->id,
-            'skip_reason' => $offerData->skipReason,
+            'skip_reason' => $offer->skip_reason,
         ]);
 
         return $offer;
     }
 
-    private function persistOffer(OfferData $offerData, bool $postingPending = false, ?int $previousId = null): Offer
-    {
-        return DB::transaction(function () use ($offerData, $postingPending, $previousId): Offer {
-            $offer = Offer::create($offerData->getArray());
-            if ($postingPending) {
-                $offer->forceFill([
-                    'posting_pending' => true,
-                    'posting_previous_offer_id' => $previousId,
-                ])->save();
+    private function persistOffer(
+        OfferData $offerData,
+        bool $postingPending = false,
+        ?int $previousId = null,
+        bool $draft = false,
+        ?array $duplicatePayload = null,
+    ): Offer {
+        return DB::transaction(function () use ($offerData, $postingPending, $previousId, $draft, $duplicatePayload): Offer {
+            $offer = new Offer($offerData->getArray());
+            if ($offerData->price === null && ($draft || $postingPending)) {
+                $offer->price = 0;
             }
+            if ($duplicatePayload !== null) {
+                $offer->skip_reason = self::SKIP_REASON_DUPLICATE;
+                $offer->payload = $duplicatePayload;
+            }
+            $offer->is_draft = $draft;
+            $offer->posting_pending = $postingPending;
+            $offer->posting_previous_offer_id = $previousId;
+            $offer->save();
 
             $existingMediaIds = $offerData->imageUrls !== [] && $offer->agent_id !== null
                 ? OfferImage::whereIn('original_url', $offerData->imageUrls)

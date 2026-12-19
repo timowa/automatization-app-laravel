@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Vk\Stories;
 
-use App\Exceptions\VkStoryNotSavedException;
+use App\Exceptions\VkStoryUploadRetryableException;
 use App\Helpers\VkApiErrorInspector;
-use App\Logging\SensitiveDataRedactor;
 use App\Services\Vk\VkApiService;
 use Illuminate\Support\Facades\Log;
-use Throwable;
-use VK\Exceptions\VKApiException;
 
 final class VkStoryPoster
 {
@@ -21,57 +18,28 @@ final class VkStoryPoster
     /**
      * @return array<string, mixed>
      */
-    public function post(VkApiService $vkApi, string $postId, string $imagePath): array
+    public function post(VkApiService $vkApi, string $postId, string $imagePath, ?callable $beforeSave = null): array
     {
-        $last = null;
-
-        for ($attempt = 1; $attempt <= VkApiErrorInspector::TIMEOUT_MAX_ATTEMPTS; $attempt++) {
+        for ($attempt = 1; ; $attempt++) {
             try {
-                return $vkApi->storiesPost($postId, $imagePath);
-            } catch (Throwable $e) {
-                $last = $e;
-                if (! $this->isRetryable($e) || $attempt === VkApiErrorInspector::TIMEOUT_MAX_ATTEMPTS) {
-                    $reason = $this->failureReason($e);
-                    if ($reason !== null && $attempt === VkApiErrorInspector::TIMEOUT_MAX_ATTEMPTS) {
-                        throw new VkStoryNotSavedException($reason, previous: $e);
-                    }
-
-                    throw $e;
+                return $vkApi->storiesPost($postId, $imagePath, $beforeSave);
+            } catch (VkStoryUploadRetryableException $e) {
+                if ($attempt === VkApiErrorInspector::TIMEOUT_MAX_ATTEMPTS) {
+                    throw new VkStoryUploadRetryableException(
+                        $e->getMessage().' Попытки исчерпаны.',
+                        previous: $e->getPrevious(),
+                    );
                 }
 
-                Log::channel('vk-stories')->warning('Публикация истории будет повторена', [
+                Log::channel('vk-stories')->warning('Загрузка фото истории будет повторена', [
                     'attempt' => $attempt,
-                    'error_code' => $e instanceof VKApiException ? $e->getErrorCode() : null,
-                    'http_status' => VkApiErrorInspector::isHttp405($e) ? 405 : null,
-                    'response' => (new SensitiveDataRedactor)->redactString($e->getMessage()),
+                    'reason' => $e->getMessage(),
                 ]);
 
                 if ($this->pauseMicroseconds > 0) {
-                    usleep($this->pauseMicroseconds);
+                    usleep($this->pauseMicroseconds * $attempt + random_int(0, 100_000));
                 }
             }
         }
-
-        throw $last ?? new VkStoryNotSavedException('Не удалось опубликовать историю');
-    }
-
-    private function isRetryable(Throwable $e): bool
-    {
-        return VkApiErrorInspector::isVkUnknownError($e)
-            || VkApiErrorInspector::isHttp405($e)
-            || VkApiErrorInspector::isTimeout($e);
-    }
-
-    private function failureReason(Throwable $e): ?string
-    {
-        if (VkApiErrorInspector::isVkUnknownError($e)) {
-            return 'ВКонтакте вернул пустую ошибку (код 1). Попытки исчерпаны.';
-        }
-
-        if (VkApiErrorInspector::isHttp405($e)) {
-            return 'ВКонтакте не принял загрузку фото истории (ответ 405). Попытки исчерпаны.';
-        }
-
-        return null;
     }
 }

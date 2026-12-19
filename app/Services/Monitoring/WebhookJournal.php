@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Log;
 
 final class WebhookJournal
 {
+    public const VALIDATION = 'monitoring.validation';
+
     /** @param list<array{offer_id: int, result: string}> $saved */
     public function record(Request $request, int $status, float $duration, array $saved): void
     {
@@ -24,7 +26,12 @@ final class WebhookJournal
             'duration_ms' => round($duration, 2),
             'received' => count($items),
             'saved' => count($saved),
+            'validation' => $request->attributes->get(self::VALIDATION)?->getArrayCopy() ?? [],
         ]);
+
+        if ($status === 422) {
+            return;
+        }
 
         // ReceiveOfferWebhookAction сохраняет по одной записи в порядке входного массива.
         foreach ($items as $index => $item) {

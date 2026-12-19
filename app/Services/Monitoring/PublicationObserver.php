@@ -33,7 +33,7 @@ final class PublicationObserver implements ShouldHandleEventsAfterCommit
                     $offers = $request->attributes->get(self::OFFERS);
                     $offers[] = [
                         'offer_id' => $model->id,
-                        'result' => match ($model->skip_reason) {
+                        'result' => $model->is_draft ? 'draft' : match ($model->skip_reason) {
                             null => 'accepted',
                             ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE => 'duplicate',
                             default => 'skipped',
@@ -82,6 +82,13 @@ final class PublicationObserver implements ShouldHandleEventsAfterCommit
             'task_id' => $task->id,
             'type' => $task->type->value,
             'status' => $task->status->value,
+            'attempt' => $task->result['attempt'] ?? null,
+            'reason_code' => match ($task->status->value) {
+                'cancelled' => 'superseded',
+                'skipped' => 'not_required',
+                'failed' => PublicationTask::hasUnconfirmedResult($task->result) ? 'unconfirmed' : 'failed',
+                default => null,
+            },
         ]);
     }
 }

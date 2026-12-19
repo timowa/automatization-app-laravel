@@ -157,6 +157,7 @@ class OffersAdminTest extends TestCase
         Queue::fake();
 
         $offer = Offer::factory()->create();
+        \App\Models\VkUser::factory()->create(['agent_id' => $offer->agent_id]);
         $publication = Publication::factory()->forOffer($offer)->withScenario(ScenarioType::SALE)->create();
         $failed = PublicationTask::factory()
             ->for($publication)

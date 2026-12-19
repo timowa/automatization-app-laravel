@@ -38,6 +38,15 @@ class CreatePublicationAction
             }
             $types = array_values(array_filter($scenario->tasks(),
                 fn ($type) => ! $internalOnly || $type === PublicationTaskType::VK_END_LOOP_STORY));
+            if (! empty($offer->payload['videos']) && ! $offer->images()->exists()) {
+                // Видео разрешает начать публикацию, но не заменяет фотографию для баннера или товара.
+                $types = array_filter($types, static fn (PublicationTaskType $type): bool => ! in_array($type, [
+                    PublicationTaskType::VK_UPLOAD_IMAGES,
+                    PublicationTaskType::VK_STORY,
+                    PublicationTaskType::VK_LOOP_STORY,
+                    PublicationTaskType::VK_CREATE_PRODUCT,
+                ], true));
+            }
             $actions = [];
             foreach ($types as $type) {
                 $parent = $this->dependenceInspector->inspect($type);
@@ -54,6 +63,11 @@ class CreatePublicationAction
 
     public function createPlan(Publication $publication, array $actions): void
     {
+        // Сохраняем состав плана до создания задач, пока не изменились группы и правила.
+        $publication->update(['metadata' => [
+            ...($publication->metadata ?? []),
+            'expected_actions' => array_values(array_column($actions, 'id')),
+        ]]);
         $tasks = [];
         foreach ($actions as $action) {
             $type = $action['type'] ?? ($publication->channel === 'ok' ? match ($action['operation']) {

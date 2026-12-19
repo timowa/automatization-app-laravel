@@ -16,6 +16,8 @@ use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkBatchDelivery;
+use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -44,7 +46,7 @@ class CreateVkRepostJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if ($task->status !== PublicationTaskStatus::QUEUED) {
+        if (! (new VkCreationAttempt($task))->claim()) {
             return;
         }
 
@@ -53,8 +55,6 @@ class CreateVkRepostJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
-
             $parentTask = $task->parentTask;
             $postId = $parentTask->external_id;
             $post = VkWallPost::find($postId);
@@ -69,7 +69,7 @@ class CreateVkRepostJob implements ShouldQueue
 
             $offerCity = $offer->city();
             if ($offerCity === null) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Репост не выполнен: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
@@ -81,7 +81,7 @@ class CreateVkRepostJob implements ShouldQueue
 
             $groupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
             if ($groupIds === []) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Репост не выполнен: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
@@ -104,50 +104,15 @@ class CreateVkRepostJob implements ShouldQueue
             }
 
             $vkApi->setToken($vkUser->getToken());
-            try {
-                $result = $vkApi->createReposts((int) $vkUser->vk_user_id, $post->getFullId(), $groupIds);
-            } catch (\Throwable $e) {
-                if ($e->getMessage() !== VkApiService::NO_REPOST_RIGHTS_MESSAGE) {
-                    throw $e;
-                }
+            (new VkBatchDelivery($task))->reposts($groupIds, fn (array $chunk): array =>
+                $vkApi->createReposts((int) $vkUser->vk_user_id, $post->getFullId(), $chunk));
 
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
-                Log::channel('job')->warning('Репост не выполнен: нет групп, в которые пользователь имеет право постить', [
-                    'agent_id' => $agent->id,
-                    'vk_user_id' => $vkUser->vk_user_id,
-                    'group_ids' => array_values($groupIds),
-                ]);
-                $taskDependencyResolver->release($this->taskId);
-                $taskDispatcher->dispatch($task->publication_id);
-
-                return;
-            }
-
-            $successGroupIds = [];
-
-            foreach ($result as $res) {
-                $groupId = $res['group_id'] ?? null;
-                $response = $res['response'] ?? null;
-
-                if (is_array($response) && isset($response['success']) && $response['success'] === 1) {
-                    $successGroupIds[] = $groupId;
-
-                    continue;
-                }
-
-                Log::channel($task->type->logChannel())->warning('Репост не выполнен', [
-                    'post_id' => $postId,
-                    'group_id' => $groupId,
-                    'response' => $response,
-                ]);
-            }
-
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('Репосты по офферу выполнены', [
                 'offer' => $offer->code,
                 'post_id' => $post->id,
-                'group_ids' => $successGroupIds,
+                'group_ids' => $groupIds,
             ]);
 
             $taskDependencyResolver->release($this->taskId);

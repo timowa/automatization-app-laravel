@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services\Vk;
 
 use App\Exceptions\VkStoryNotSavedException;
+use App\Exceptions\VkStorySaveOutcomeUnknownException;
+use App\Exceptions\VkStoryUploadRetryableException;
 use App\Helpers\ImageWatermarker;
 use App\Helpers\VkApiErrorInspector;
 use App\Logging\SensitiveDataRedactor;
@@ -97,6 +99,7 @@ class VkApiService
     {
         $guard = new VkApiResponseGuard(new SensitiveDataRedactor);
         $stack = HandlerStack::create();
+        $stack->push(Middleware::mapRequest(new VkRequestPacer));
         $stack->unshift(Middleware::mapResponse(
             static fn (ResponseInterface $response): ResponseInterface => $guard->sanitize($response),
         ));
@@ -143,10 +146,23 @@ class VkApiService
         return $this->executeCall($code)['response'];
     }
 
+    /** Пакет с ошибками без соответствующих отказов нельзя целиком считать успешным. */
+    private function executeBatch(string $code): array
+    {
+        $batch = $this->executeCall($code);
+        $rows = $batch['response'];
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            throw new VKClientException('ВКонтакте не вернул результаты действий.');
+        }
+        $failures = array_filter($rows, static fn ($row) => ($row['response'] ?? null) === false);
+        if (count($batch['execute_errors']) > count($failures)) {
+            throw new VKClientException('ВКонтакте вернул противоречивые результаты действий.');
+        }
+
+        return $rows;
+    }
+
     /**
-     * Репостам и товарам нужен только результат скрипта.
-     * Приветствие дополнительно читает execute_errors.
-     *
      * @return array{response: mixed, execute_errors: list<array<string, mixed>>}
      *
      * @throws VKApiException
@@ -168,8 +184,7 @@ class VkApiService
     }
 
     /**
-     * Поле response не меняется: его по-прежнему получают репосты и товары.
-     * execute_errors остаются рядом, чтобы приветствие могло прочитать отказ вызова.
+     * Сохраняем ошибки отдельных действий вместе с результатом пакета.
      *
      * @return array{response: mixed, execute_errors: list<array<string, mixed>>}
      *
@@ -321,26 +336,51 @@ class VkApiService
         }
     }
 
-    public function storiesPost(string $postId, string $imagePath): array
+    public function storiesPost(string $postId, string $imagePath, ?callable $beforeSave = null): array
     {
-        $address = $this->client->stories()->getPhotoUploadServer($this->token, [
-            'add_to_news' => 1,
-            'link_url' => 'https://vk.com/wall'.$postId,
-            'link_text' => 'Смотреть',
-        ]);
+        try {
+            $address = $this->client->stories()->getPhotoUploadServer($this->token, [
+                'add_to_news' => 1,
+                'link_url' => 'https://vk.com/wall'.$postId,
+                'link_text' => 'Смотреть',
+            ]);
 
-        $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $imagePath);
+            $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $imagePath);
+        } catch (\Throwable $e) {
+            throw VkStoryUploadRetryableException::fromUploadFailure($e) ?? $e;
+        }
 
-        $saved = $this->client->stories()->save($this->token, [
-            'upload_results' => is_array($upload) ? ($upload['upload_result'] ?? null) : null,
-        ]);
+        $uploadResult = is_array($upload) ? ($upload['upload_result'] ?? null) : null;
+        if (! is_string($uploadResult) || $uploadResult === '') {
+            throw new VkStoryNotSavedException('ВКонтакте не вернул результат загрузки фото истории.');
+        }
 
-        if (! self::isStorySaveSuccessful($saved)) {
-            $uploadSafe = $this->redactSecrets(is_array($upload) ? $upload : ['response' => $upload]);
+        if ($beforeSave !== null) {
+            $beforeSave();
+        }
 
-            throw new VkStoryNotSavedException(
-                'ВКонтакте не сохранил историю (count = 0). Ответ загрузки: '
-                .json_encode($uploadSafe, JSON_UNESCAPED_UNICODE)
+        try {
+            $saved = $this->client->stories()->save($this->token, [
+                'upload_results' => $uploadResult,
+            ]);
+        } catch (\Throwable $e) {
+            if ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true)) {
+                throw $e;
+            }
+
+            throw new VkStorySaveOutcomeUnknownException(
+                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
+                previous: $e,
+            );
+        }
+
+        if (! is_array($saved) || ! self::isStorySaveSuccessful($saved)) {
+            if (($saved['count'] ?? null) === 0 || ($saved['count'] ?? null) === '0') {
+                throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0).');
+            }
+
+            throw new VkStorySaveOutcomeUnknownException(
+                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
             );
         }
 
@@ -460,7 +500,12 @@ class VkApiService
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        $rows = $this->executeBatch($code);
+        foreach (array_diff($groupIds, $userGroups) as $denied) {
+            $rows[] = ['group_id' => (int) $denied, 'response' => false];
+        }
+
+        return $rows;
     }
 
     /**
@@ -1066,13 +1111,14 @@ VKSCRIPT;
             }
         }
         try {
-            $client = new Client;
-            $response = $client->post($address, [
+            $response = $this->http->post($address, [
+                'http_errors' => true,
                 'multipart' => $multipart,
             ]);
             $res = $response->getBody()->getContents();
 
-            $saveResponse = $client->post('https://api.vk.com/method/market.saveProductPhotoBulk', [
+            $saveResponse = $this->http->post('https://api.vk.com/method/market.saveProductPhotoBulk', [
+                'http_errors' => true,
                 'headers' => [
                     'Authorization' => 'Bearer '.$this->token,
                 ],
@@ -1156,10 +1202,12 @@ VKSCRIPT;
     {
         $productsJson = json_encode(array_values(array_slice($products, 0, 25)));
 
+        $nameJson = json_encode($name, JSON_THROW_ON_ERROR);
+        $descriptionJson = json_encode($description, JSON_THROW_ON_ERROR);
         $code = <<<VKSCRIPT
         var products = {$productsJson};
-        var name = "{$name}";
-        var description = "{$description}";
+        var name = {$nameJson};
+        var description = {$descriptionJson};
         var price = {$price};
         var categoryId = {$categoryId};
         var result = [];
@@ -1183,7 +1231,7 @@ VKSCRIPT;
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        return $this->executeBatch($code);
     }
 
     /**
@@ -1213,6 +1261,6 @@ VKSCRIPT;
         return result;
 VKSCRIPT;
 
-        return $this->execute($code);
+        return $this->executeBatch($code);
     }
 }

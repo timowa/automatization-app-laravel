@@ -6,17 +6,15 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
-use App\Models\Offer;
 use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
-use App\Scenarios\TaskDispatcher;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class EndVkLoopStoryJob implements ShouldQueue
@@ -33,9 +31,7 @@ class EndVkLoopStoryJob implements ShouldQueue
         private readonly int $taskId
     ) {}
 
-    public function handle(
-        PublicationTaskDependencyResolver $taskDependencyResolver,
-        TaskDispatcher $taskDispatcher): void
+    public function handle(): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
@@ -51,24 +47,23 @@ class EndVkLoopStoryJob implements ShouldQueue
                 throw new NotFoundException('Оффер не найден');
             }
 
-            $offerIds = Offer::query()
+            // Запоздалое завершение не должно выключать новый цикл после возврата в продажу.
+            $offerIds = DB::table('offers')
                 ->where('code', $offer->code)
-                ->pluck('id');
+                ->where('id', '<=', $offer->id)
+                ->select('id');
 
             VkLoopStory::query()
                 ->whereIn('offer_id', $offerIds)
                 ->where('is_active', true)
-                ->update(['is_active' => false]);
+                ->update(['is_active' => false, 'next_attempt_at' => null]);
 
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('Loop-история по офферу остановлена', [
                 'offer_id' => $offer->id,
                 'code' => $offer->code,
             ]);
-
-            $taskDependencyResolver->release($this->taskId);
-            $taskDispatcher->dispatch($task->publication_id);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [

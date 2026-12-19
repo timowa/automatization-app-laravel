@@ -24,6 +24,7 @@ use App\Services\Vk\Stories\VkStoriesContextFactory;
 use App\Services\Vk\Stories\VkStoriesGenerator;
 use App\Services\Vk\Stories\VkStoryPoster;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -54,7 +55,8 @@ class CreateVkStoriesJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if ($task->status !== PublicationTaskStatus::QUEUED) {
+        $attempt = new VkCreationAttempt($task);
+        if (! $attempt->claim()) {
             return;
         }
 
@@ -63,8 +65,6 @@ class CreateVkStoriesJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
-
             $parentTask = $task->parentTask;
             $postId = $parentTask->external_id;
             $post = VkWallPost::find($postId);
@@ -78,41 +78,58 @@ class CreateVkStoriesJob implements ShouldQueue
                 throw new NotFoundException('Оффер не найден');
             }
 
-            $agent = $offer->agent;
-            /** @var VkUser|null $vkUser */
-            $vkUser = $agent?->vkUser;
+            $publishedAt = $attempt->confirmed('story');
+            if ($publishedAt === null) {
+                $agent = $offer->agent;
+                /** @var VkUser|null $vkUser */
+                $vkUser = $agent?->vkUser;
 
-            if (! $vkUser || $vkUser->getToken() === '') {
-                throw new NotFoundException('Для агента не задан токен');
-            }
-
-            $vkApi->setToken($vkUser->getToken());
-
-            if (! $vkApi->wallPostExists($post->getFullId())) {
-                throw new NotFoundException('Пост удалён или не найден во ВКонтакте');
-            }
-
-            $context = (new VkStoriesContextFactory)->getContext((int) $post->id);
-            $template = $this->resolveTemplate($context);
-            $image = (new VkStoriesGenerator)->generate($context, $template);
-
-            try {
-                $res = (new VkStoryPoster)->post($vkApi, $post->getFullId(), $image);
-
-                if (! VkApiService::isStorySaveSuccessful($res)) {
-                    throw new VkStoryNotSavedException(
-                        'ВКонтакте не сохранил историю (count = 0). Ответ загрузки: '
-                        .json_encode($this->withoutSecrets($res), JSON_UNESCAPED_UNICODE)
-                    );
+                if (! $vkUser || $vkUser->getToken() === '') {
+                    throw new NotFoundException('Для агента не задан токен');
                 }
-            } finally {
-                $this->deleteStoryFile($image);
+
+                $vkApi->setToken($vkUser->getToken());
+
+                if (! $vkApi->wallPostExists($post->getFullId())) {
+                    throw new NotFoundException('Пост удалён или не найден во ВКонтакте');
+                }
+
+                $context = (new VkStoriesContextFactory)->getContext((int) $post->id);
+                $template = $this->resolveTemplate($context);
+                $image = app(VkStoriesGenerator::class)->generate($context, $template);
+
+                try {
+                    $res = (new VkStoryPoster)->post(
+                        $vkApi,
+                        $post->getFullId(),
+                        $image,
+                        $attempt->beginStory(...),
+                    );
+
+                    if (! VkApiService::isStorySaveSuccessful($res)) {
+                        throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0).');
+                    }
+                    $publishedAt = now()->toDateTimeString();
+                    $attempt->confirm('story', $publishedAt);
+                } catch (VkStoryNotSavedException $e) {
+                    if ($e::class === VkStoryNotSavedException::class) {
+                        $attempt->reject('story');
+                    }
+
+                    throw $e;
+                } catch (VKApiException $e) {
+                    $attempt->reject('story');
+
+                    throw $e;
+                } finally {
+                    $this->deleteStoryFile($image);
+                }
             }
 
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('История по офферу опубликована', [
-                'offer_id' => $context->offerId,
+                'offer_id' => $offer->id,
                 'post_id' => $post->id,
             ]);
 
@@ -129,18 +146,18 @@ class CreateVkStoriesJob implements ShouldQueue
                 ]);
             }
         } catch (StoryPublicationSkippedException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->warning($e->getMessage(), ['task_id' => $this->taskId]);
             Log::channel('job')->warning('Публикация истории пропущена', ['task_id' => $this->taskId]);
         } catch (VkStoryNotSavedException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['task_id' => $this->taskId]);
             Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         } catch (NotFoundException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
@@ -150,7 +167,7 @@ class CreateVkStoriesJob implements ShouldQueue
             ]);
             Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
@@ -171,24 +188,6 @@ class CreateVkStoriesJob implements ShouldQueue
             unlink($image);
         } catch (\Throwable) {
         }
-    }
-
-    /**
-     * @param  array<mixed>  $payload
-     * @return array<mixed>
-     */
-    private function withoutSecrets(array $payload): array
-    {
-        $clean = [];
-        foreach ($payload as $key => $value) {
-            if (is_string($key) && preg_match('/token|secret/i', $key) === 1) {
-                continue;
-            }
-
-            $clean[$key] = is_array($value) ? $this->withoutSecrets($value) : $value;
-        }
-
-        return $clean;
     }
 
     private function resolveTemplate(VkStoriesContext $context): VkStoriesTemplateInterface

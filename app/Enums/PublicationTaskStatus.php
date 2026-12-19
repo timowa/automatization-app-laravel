@@ -10,4 +10,11 @@ enum PublicationTaskStatus: string
     case PROCESSING = 'processing';
     case SUCCESS = 'success';
     case FAILED = 'failed';
+    case SKIPPED = 'skipped';
+    case CANCELLED = 'cancelled';
+
+    public function fulfilled(): bool
+    {
+        return $this === self::SUCCESS || $this === self::SKIPPED;
+    }
 }

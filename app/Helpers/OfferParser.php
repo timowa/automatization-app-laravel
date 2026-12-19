@@ -110,8 +110,8 @@ final class OfferParser
     ): OfferData {
         $imageUrls = [];
         foreach ($data['photos'] ?? [] as $photo) {
-            $image = $photo['url'] ?? '';
-            if ($image !== '') {
+            $image = trim((string) ($photo['url'] ?? ''));
+            if ($this->isMediaUrl($image)) {
                 $imageUrls[] = $image;
             }
         }
@@ -139,6 +139,33 @@ final class OfferParser
             $data['location'] ?? null,
             $skipReason,
             $payload,
+            $this->videoUrls($data),
         );
+    }
+
+    /** @return list<string> */
+    private function videoUrls(array $data): array
+    {
+        $urls = [];
+        foreach (['clipDownloadUrl', 'horizontalVideoDownloadUrl', 'originalReelDownloadUrl',
+            'originalOverviewDownloadUrl', 'photoReelDownloadUrl'] as $field) {
+            $urls[] = $data[$field] ?? null;
+        }
+        foreach (array_merge($data['videos'] ?? [], $data['panoramaReels'] ?? []) as $video) {
+            if (is_array($video)) {
+                $urls[] = $video['url'] ?? null;
+                $urls[] = $video['downloadUrl'] ?? null;
+            } else {
+                $urls[] = $video;
+            }
+        }
+
+        return array_values(array_unique(array_filter($urls, $this->isMediaUrl(...))));
+    }
+
+    private function isMediaUrl(mixed $url): bool
+    {
+        return is_string($url) && filter_var($url, FILTER_VALIDATE_URL)
+            && in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true);
     }
 }

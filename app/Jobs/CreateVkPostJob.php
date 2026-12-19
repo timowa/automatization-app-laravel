@@ -18,6 +18,7 @@ use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkCreationAttempt;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use App\Services\Vk\WallPost\VkPostGenerator;
 use Illuminate\Bus\Queueable;
@@ -51,7 +52,8 @@ class CreateVkPostJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if (! $this->shouldHandleTask($task)) {
+        $attempt = new VkCreationAttempt($task);
+        if (! $attempt->claim($this->floodAttempt)) {
             return;
         }
 
@@ -60,7 +62,14 @@ class CreateVkPostJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
+            $existingPost = VkWallPost::query()->where('task_id', $task->id)->first();
+            if ($existingPost !== null) {
+                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null, 'external_id' => $existingPost->id]);
+                $taskDependencyResolver->release($this->taskId);
+                $taskDispatcher->dispatch($task->publication_id);
+
+                return;
+            }
 
             $task->load('publication.offer');
             $offer = $task->publication->offer;
@@ -71,7 +80,7 @@ class CreateVkPostJob implements ShouldQueue
             /** @var Agent $agent */
             $agent = $offer->agent;
             /** @var VkUser|null $vkUser */
-            $vkUser = $agent->vkUser;
+            $vkUser = $agent?->vkUser;
 
             if (! $agent || ! $vkUser) {
                 throw new NotFoundException('Не найдены данные агента');
@@ -94,16 +103,21 @@ class CreateVkPostJob implements ShouldQueue
                 ->take(10)
                 ->toArray();
 
-            $res = $vkApi->wallPost((int) $vkUser->vk_user_id, $message, $attachments);
+            $postId = $attempt->create('post', function () use ($vkApi, $vkUser, $message, $attachments): ?int {
+                $result = $vkApi->wallPost((int) $vkUser->vk_user_id, $message, $attachments);
+                $postId = $result['post_id'] ?? null;
+
+                return is_numeric($postId) && (int) $postId > 0 ? (int) $postId : null;
+            });
 
             $post = VkWallPost::create([
                 'offer_id' => $offer->id,
-                'post_id' => $res['post_id'],
+                'post_id' => $postId,
                 'owner_id' => (int) $vkUser->vk_user_id,
                 'task_id' => (int) $this->taskId,
             ]);
 
-            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $post->id]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null, 'external_id' => $post->id]);
 
             Log::channel('job')->info('Пост по офферу опубликован', [
                 'offer' => $offer->code,
@@ -113,7 +127,7 @@ class CreateVkPostJob implements ShouldQueue
             $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel('job')->warning('Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->warning($e->getMessage());
         } catch (VKApiException $e) {
@@ -121,7 +135,7 @@ class CreateVkPostJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
@@ -135,7 +149,7 @@ class CreateVkPostJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),

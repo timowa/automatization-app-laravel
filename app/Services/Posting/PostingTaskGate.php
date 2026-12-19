@@ -6,11 +6,18 @@ namespace App\Services\Posting;
 
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
+use App\Helpers\PublicationTaskDependencyResolver;
 use App\Models\PublicationTask;
+use App\Services\OfferSnapshots;
+use App\Services\Ok\OkPublicationAccess;
 use Illuminate\Support\Facades\Log;
 
 final class PostingTaskGate
 {
+    private const ARCHIVED = 'Объект перенесён в архив. Публикация истории остановлена.';
+
+    private const OUTDATED = 'Отправка отменена. Данные объекта изменились или ещё не готовы.';
+
     public function __construct(private ChannelRegistry $channels) {}
 
     public function reason(PublicationTask $task): ?string
@@ -19,17 +26,53 @@ final class PostingTaskGate
             return null;
         }
 
-        return $this->channels->disabledReason($task->publication->channel, $task->publication?->offer?->agent);
+        if (in_array($task->type, [PublicationTaskType::VK_STORY, PublicationTaskType::VK_LOOP_STORY], true)
+            && ($offer = $task->publication?->offer) && OfferSnapshots::archivedSince($offer)) {
+            return self::ARCHIVED;
+        }
+
+        $offer = $task->publication->offer;
+        $channel = $task->publication->channel;
+        $agent = $offer?->agent;
+        if ($reason = $this->channels->disabledReason($channel, $agent)) {
+            return $reason;
+        }
+        if ($offer && ($offer->is_draft || OfferSnapshots::superseded($offer))) {
+            return self::OUTDATED;
+        }
+        if ($reason = (new PublicationTaskDependencyResolver)->blocker($task)) {
+            return $reason;
+        }
+        if ($channel === 'ok') {
+            return (new OkPublicationAccess)->reason($task);
+        }
+        if ($channel === 'vk') {
+            $user = $agent?->vkUser;
+            if (! $user || ! $user->is_token_available || blank($user->getToken())) {
+                return 'Нет доступа к странице. Агенту нужно заново подключить ВКонтакте.';
+            }
+        }
+
+        return null;
     }
 
     public function check(PublicationTask $task): bool
     {
+        if ($task->dependent_task_id && (new PublicationTaskDependencyResolver)->blocker($task) !== null) {
+            $task->update(['status' => PublicationTaskStatus::WAITING]);
+
+            return false;
+        }
         $reason = $this->reason($task);
         if ($reason === null) {
             return true;
         }
 
-        $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+        if (in_array($reason, [self::ARCHIVED, self::OUTDATED], true)) {
+            (new PublicationTaskDependencyResolver)->cancelBranch($task, $reason);
+        } else {
+            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+        }
         Log::channel('job')->warning('Отправка задачи остановлена', ['task_id' => $task->id]);
 
         return false;

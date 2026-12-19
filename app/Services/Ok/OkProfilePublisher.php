@@ -129,7 +129,7 @@ final class OkProfilePublisher
         return hash('sha256', $key.'|'.$offer->code.'|'.$offer->created_at?->toISOString());
     }
 
-    private function receipt(Offer $offer, string $key): ?string
+    public function receipt(Offer $offer, string $key): ?string
     {
         // Keep receipts outside the run transaction to survive a worker exit before commit.
         $receipts = $this->receipts();

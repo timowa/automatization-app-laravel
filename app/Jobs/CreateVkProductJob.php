@@ -18,7 +18,9 @@ use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\PostingTaskGate;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkCreationAttempt;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -52,7 +54,8 @@ class CreateVkProductJob implements ShouldQueue
     {
         $task = PublicationTask::findOrFail($this->taskId);
 
-        if (! $this->shouldHandleTask($task)) {
+        $attempt = new VkCreationAttempt($task);
+        if (! $attempt->claim($this->floodAttempt)) {
             return;
         }
 
@@ -61,8 +64,6 @@ class CreateVkProductJob implements ShouldQueue
         }
 
         try {
-            $task->update(['status' => PublicationTaskStatus::PROCESSING]);
-
             $parentTask = $task->parentTask;
             $postId = $parentTask->external_id;
             $post = VkWallPost::find($postId);
@@ -83,9 +84,14 @@ class CreateVkProductJob implements ShouldQueue
                 throw new NotFoundException('Для агента не задан токен');
             }
 
+            $review = $task->result['recovery'] ?? null;
+            $photos = $review ? RecoveryMedia::verified($offer, $task, $post) : null;
             $offerCity = $offer->city();
+            if ($review && (! $offerCity || empty($review['groups']))) {
+                throw new \DomainException('Не определены проверенные группы товара.');
+            }
             if ($offerCity === null) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
@@ -96,8 +102,11 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $cityGroupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
+            if ($review && array_diff(array_keys($review['groups']), $cityGroupIds)) {
+                throw new \DomainException('Состав групп изменился после проверки.');
+            }
             if ($cityGroupIds === []) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
                 Log::channel('job')->info('Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
@@ -109,6 +118,9 @@ class CreateVkProductJob implements ShouldQueue
             }
 
             $vkApi->setToken($vkUser->getToken());
+            if ($review && ! $vkApi->wallPostExists($post->getFullId())) {
+                throw new \DomainException('Исходный пост недоступен.');
+            }
 
             $context = (new VkPostContextFactory)->getContext($offer->id);
 
@@ -119,17 +131,16 @@ class CreateVkProductJob implements ShouldQueue
 
             $vkGroupIds = $vkApi->getGroupsWithMarketForUser((int) $vkUser->vk_user_id);
             $groupIds = array_values(array_intersect($cityGroupIds, $vkGroupIds));
+            if ($review) {
+                $selected = array_keys($review['groups']);
+                if (array_diff($selected, $groupIds)) {
+                    throw new \DomainException('Недостаточно прав для проверенного списка групп.');
+                }
+                $groupIds = $selected;
+            }
 
             if (empty($groupIds)) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
-                Log::channel('job')->info('Товары не созданы: нет доступных групп с market для города', [
-                    'offer' => $offer->code,
-                    'city' => $offerCity->label(),
-                ]);
-                $taskDependencyResolver->release($this->taskId);
-                $taskDispatcher->dispatch($task->publication_id);
-
-                return;
+                throw new NotFoundException('Нет доступных групп с товарами. Проверьте права агента ВКонтакте.');
             }
 
             $failedGroups = [];
@@ -139,47 +150,45 @@ class CreateVkProductJob implements ShouldQueue
                 $groupId = (int) $groupId;
 
                 try {
-                    $alreadyCreated = VkProduct::query()
+                    if ($review && RecoveryMedia::productExists($offer, $task, $groupId)) {
+                        continue;
+                    }
+                    $alreadyCreated = ! $review && VkProduct::query()
                         ->where('offer_id', $offer->id)
                         ->where('group_id', $groupId)
-                        ->where('is_archived', false)
+                        ->where(function ($query): void {
+                            $query->where('is_archived', false)->orWhere('task_id', $this->taskId);
+                        })
                         ->exists();
                     if ($alreadyCreated) {
                         continue;
                     }
 
-                    $imageUrls = $offer->images->pluck('original_url')->toArray();
-                    $photoIds = $vkApi->uploadMarketPhoto($groupId, $imageUrls);
-                    if (! $this->hasMainPhoto($photoIds)) {
-                        $failedGroups[] = $groupId;
-                        $failureMessages[] = 'Нет главного фото товара';
-                        Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
-                            'group_id' => $groupId,
-                            'offer_id' => $offer->id,
-                        ]);
-
-                        continue;
-                    }
-
-                    $results = $vkApi->createProductsBatch(
-                        $groupId,
-                        $name,
-                        $description,
-                        $price,
-                        $categoryId,
-                        $photoIds
-                    );
-
-                    $productId = $this->productIdFromResult($results);
+                    $destination = 'product_'.$groupId;
+                    $productId = $attempt->confirmed($destination);
                     if ($productId === null) {
-                        $failedGroups[] = $groupId;
-                        $failureMessages[] = 'ВКонтакте не вернул товар';
-                        Log::channel($task->type->logChannel())->warning('Не удалось создать товар в группе', [
-                            'group_id' => $groupId,
-                            'offer_id' => $offer->id,
-                        ]);
+                        $imageUrls = $photos ?? $offer->images->pluck('original_url')->toArray();
+                        $photoIds = $vkApi->uploadMarketPhoto($groupId, $imageUrls);
+                        if (! $this->hasMainPhoto($photoIds)) {
+                            $failedGroups[] = $groupId;
+                            $failureMessages[] = 'Нет главного фото товара';
+                            Log::channel($task->type->logChannel())->warning('Товар не создан: нет главного фото', [
+                                'group_id' => $groupId,
+                                'offer_id' => $offer->id,
+                            ]);
 
-                        continue;
+                            continue;
+                        }
+
+                        if ($review) {
+                            RecoveryMedia::verified($offer->fresh(), $task, $post->fresh());
+                            if (RecoveryMedia::productExists($offer, $task, $groupId)) {
+                                continue;
+                            }
+                        }
+                        $productId = $attempt->create($destination, fn (): ?int => $this->productIdFromResult(
+                            $vkApi->createProductsBatch($groupId, $name, $description, $price, $categoryId, $photoIds)
+                        ));
                     }
 
                     VkProduct::create([
@@ -190,7 +199,7 @@ class CreateVkProductJob implements ShouldQueue
                         'task_id' => $this->taskId,
                     ]);
                 } catch (\Throwable $th) {
-                    if (VkApiErrorInspector::isFlood($th)) {
+                    if (($review && $th instanceof \DomainException) || VkApiErrorInspector::isFlood($th)) {
                         throw $th;
                     }
 
@@ -216,7 +225,7 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::SUCCESS]);
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
             Log::channel('job')->info('Товары по офферу созданы', [
                 'offer' => $offer->code,
@@ -225,14 +234,14 @@ class CreateVkProductJob implements ShouldQueue
             $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
@@ -246,7 +255,7 @@ class CreateVkProductJob implements ShouldQueue
                 return;
             }
 
-            $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
+            $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'trace' => $e->getTraceAsString(),
@@ -312,7 +321,7 @@ class CreateVkProductJob implements ShouldQueue
         }
 
         $message = implode('; ', $unique);
-        if (! str_contains($message, 'повторить')) {
+        if (! str_contains($message, VkCreationAttempt::UNCERTAIN) && ! str_contains($message, 'повторить')) {
             $message .= ' Задачу можно повторить.';
         }
 

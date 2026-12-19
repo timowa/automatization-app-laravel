@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Ok\UnconfirmedOkPublication;
+use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
 use App\Services\Posting\PostingTaskGate;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -42,19 +45,26 @@ class ExecuteChannelTaskJob implements ShouldQueue
         if (! $gate->check($task)) {
             return;
         }
-        if ($task->parentTask && $task->parentTask->status !== PublicationTaskStatus::SUCCESS) {
-            $task->update(['status' => PublicationTaskStatus::WAITING]);
+        $claimed = DB::transaction(function () use ($task): bool {
+            $current = PublicationTask::whereKey($task->id)->whereIn('status', ['queued', 'pending'])
+                ->lockForUpdate()->first();
 
-            return;
-        }
-        $claimed = PublicationTask::whereKey($task->id)->whereIn('status', ['queued', 'pending'])
-            ->update(['status' => PublicationTaskStatus::PROCESSING->value]);
+            if (! $current) {
+                return false;
+            }
+            $task->result = [...($current->result ?? []), 'attempt' => ($current->result['attempt'] ?? 0) + 1];
+
+            return $current->update(['status' => PublicationTaskStatus::PROCESSING, 'result' => $task->result]);
+        });
         if (! $claimed) {
             return;
         }
         $publication = $task->publication;
         $offer = $publication->offer;
         try {
+            if (isset($task->result['recovery'])) {
+                RecoveryMedia::verified($offer, $task);
+            }
             $handler = $channels->handler($publication->channel);
             $reason = $channels->unavailableReason($publication->channel, $offer->agent);
             if ($reason !== null || ! $handler?->supports($task->operation)) {
@@ -66,14 +76,20 @@ class ExecuteChannelTaskJob implements ShouldQueue
             if ($result === '') {
                 throw new RuntimeException('Missing external ID');
             }
-            DB::transaction(function () use ($task, $result, $dependencies): void {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
-                $dependencies->release($task->id);
-            });
+            if ($task->type === PublicationTaskType::OK_MOMENT) {
+                $task->result = [...$task->result, 'moment_published_at' => now()->toIso8601String()];
+            }
+            $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
         } catch (Throwable $e) {
             $reason = $e instanceof UnconfirmedOkPublication
                 ? 'Одноклассники не подтвердили отправку. Проверьте личную страницу агента.'
                 : 'Не удалось отправить публикацию';
+            if ($publication->channel === 'ok' && $e instanceof ApiException) {
+                $reason = (new OkPublicationAccess)->record($task, $e) ?? $reason;
+            }
+            if ($e instanceof UnconfirmedOkPublication) {
+                $task->result = [...($task->result ?? []), 'unconfirmed' => true];
+            }
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
             Log::channel('job')->warning('Ошибка отправки публикации', ['task_id' => $task->id]);
             $error = $e instanceof UnconfirmedOkPublication && $e->getPrevious() instanceof SdkException ? $e->getPrevious() : $e;
@@ -99,6 +115,7 @@ class ExecuteChannelTaskJob implements ShouldQueue
             return;
         }
         Log::channel('job')->info('Задача публикации выполнена', ['task_id' => $task->id, 'external_id' => $result]);
+        $dependencies->release($task->id);
         $dispatcher->dispatch($publication->id);
     }
 }

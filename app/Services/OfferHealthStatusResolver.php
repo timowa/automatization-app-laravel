@@ -16,6 +16,10 @@ final class OfferHealthStatusResolver
 
     public const STATUS_PROCESSING = 'processing';
 
+    public const STATUS_DRAFT = 'draft';
+
+    public const DRAFT_TOOLTIP = 'Ожидает фото или видео';
+
     public function __construct(
         private readonly PublicationTaskErrorPresenter $errorPresenter = new PublicationTaskErrorPresenter,
     ) {}
@@ -23,8 +27,16 @@ final class OfferHealthStatusResolver
     /**
      * @return array{status: string, tooltip: string, can_retry: bool}
      */
-    public function resolve(Offer $offer): array
+    public function resolve(Offer $offer, bool $hasNewerOffer = false): array
     {
+        if ($offer->is_draft) {
+            return [
+                'status' => self::STATUS_DRAFT,
+                'tooltip' => $hasNewerOffer ? 'Получена более свежая запись об объекте' : self::DRAFT_TOOLTIP,
+                'can_retry' => false,
+            ];
+        }
+
         $publications = $offer->publications;
         $tasks = $publications->flatMap(fn ($publication) => $publication->tasks);
 
@@ -70,13 +82,14 @@ final class OfferHealthStatusResolver
         }
 
         $unfinished = $tasks->filter(
-            fn (PublicationTask $task): bool => $task->status !== PublicationTaskStatus::SUCCESS
+            fn (PublicationTask $task): bool => ! $task->status->fulfilled()
         );
 
         if ($unfinished->isEmpty()) {
             return [
                 'status' => self::STATUS_OK,
-                'tooltip' => 'Все задачи выполнены успешно',
+                'tooltip' => $tasks->contains('status', PublicationTaskStatus::SKIPPED)
+                    ? 'Часть действий не требовалась' : 'Все задачи выполнены успешно',
                 'can_retry' => false,
             ];
         }
@@ -96,6 +109,10 @@ final class OfferHealthStatusResolver
                 'tooltip' => implode('; ', $parts),
                 'can_retry' => true,
             ];
+        }
+
+        if ($cancelled = $tasks->firstWhere('status', PublicationTaskStatus::CANCELLED)) {
+            return ['status' => self::STATUS_WARNING, 'tooltip' => $cancelled->error ?? 'Отменено', 'can_retry' => false];
         }
 
         if ($inProgress->isNotEmpty()) {

@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Enums\OfferStatus;
+use App\Enums\PublicationTaskStatus;
 use App\Enums\ScenarioType;
 use App\Models\Offer;
 use App\Models\PublicationTask;
 use App\Services\Ok\OkProfilePublisher;
+use App\Services\Ok\OkPublicationAccess;
 use App\Services\Posting\ChannelRegistry;
+use App\Services\Posting\Recovery\RecoveryMedia;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -36,7 +39,18 @@ final class PublishOkLoopMoments extends Command
                 DB::transaction(function () use ($candidate, $channels, $publisher) {
                     $task = PublicationTask::lockForUpdate()->find($candidate->id);
                     $offer = $task?->publication?->offer;
-                    if (! $offer || $channels->unavailableReason('ok', $offer->agent) !== null) {
+                    if (! $offer || $offer->status() !== OfferStatus::ACTIVE || $offer->is_draft
+                        || $task->status !== PublicationTaskStatus::SUCCESS || blank($task->external_id)
+                        || $task->parentTask?->status !== PublicationTaskStatus::SUCCESS
+                        || $task->parentTask->publication_id !== $task->publication_id || blank($task->parentTask->external_id)
+                        || PublicationTask::hasUnconfirmedResult($task->result)
+                        || $channels->unavailableReason('ok', $offer->agent) !== null
+                        || (new OkPublicationAccess)->reason($task) !== null) {
+                        return;
+                    }
+                    $results = $task->result ?? [];
+                    $last = $this->lastPublication($results);
+                    if (! $last || $last->copy()->addDays(3)->isFuture()) {
                         return;
                     }
                     $later = Offer::where('code', $offer->code)->where('id', '>', $offer->id);
@@ -47,12 +61,8 @@ final class PublishOkLoopMoments extends Command
                     })->exists()) {
                         return;
                     }
-                    $results = $task->result ?? [];
-                    $last = isset($results['moment_repeated_at'])
-                        ? Carbon::parse($results['moment_repeated_at'])
-                        : $task->created_at;
-                    if ($last->copy()->addDays(3)->isFuture()) {
-                        return;
+                    if (isset($results['recovery'])) {
+                        RecoveryMedia::verified($offer, $task);
                     }
                     $legacyId = $task->publication->metadata['legacy_run_id'] ?? null;
                     $key = $legacyId !== null ? "ok-loop:{$legacyId}:{$last->timestamp}" : "ok-loop-task:{$task->id}:{$last->timestamp}";
@@ -67,5 +77,19 @@ final class PublishOkLoopMoments extends Command
         }
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    private function lastPublication(array $result): ?Carbon
+    {
+        // Старую задачу без даты подтверждения нельзя считать опубликованной в день её создания.
+        $repeated = array_key_exists('moment_repeated_at', $result) || isset($result['repeated_moment']);
+        $value = $result[$repeated ? 'moment_repeated_at' : 'moment_published_at'] ?? null;
+        if (! is_string($value) || ! Carbon::hasFormat($value, DATE_ATOM)) {
+            return null;
+        }
+
+        $date = Carbon::createFromFormat(DATE_ATOM, $value);
+
+        return $date && $date->toIso8601String() === $value ? $date : null;
     }
 }

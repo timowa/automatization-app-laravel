@@ -140,7 +140,7 @@ class VkJobsTest extends TestCase
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
-        $this->assertStringContainsString('токен', $task->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $task->error ?? '');
     }
 
     public function test_create_vk_post_job_sets_failed_on_vk_api_exception(): void
@@ -266,7 +266,7 @@ class VkJobsTest extends TestCase
         );
     }
 
-    public function test_create_vk_repost_job_success_when_no_groups_for_city(): void
+    public function test_create_vk_repost_job_skips_when_no_groups_for_city(): void
     {
         $postTask = $this->createPostTaskForCity(City::KYZYL->value);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
@@ -283,11 +283,11 @@ class VkJobsTest extends TestCase
         $job->handle($this->vkApi, ...$this->jobDependencies());
 
         $repostTask = $repostTask->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $repostTask->status);
+        $this->assertSame(PublicationTaskStatus::SKIPPED, $repostTask->status);
         $this->assertEmpty(array_filter($this->vkApi->calls, fn ($call) => $call['method'] === 'createReposts'));
     }
 
-    public function test_create_vk_repost_job_succeeds_when_user_has_no_posting_rights(): void
+    public function test_create_vk_repost_job_fails_when_user_has_no_posting_rights(): void
     {
         ChannelGroup::factory()->create(['city' => City::KYZYL->value]);
         $postTask = $this->createPostTaskForCity(City::KYZYL->value);
@@ -314,9 +314,9 @@ class VkJobsTest extends TestCase
 
         $repostTask = $repostTask->fresh();
         $dependent = $dependent->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $repostTask->status);
-        $this->assertNull($repostTask->error);
-        $this->assertSame(PublicationTaskStatus::QUEUED, $dependent->status);
+        $this->assertSame(PublicationTaskStatus::FAILED, $repostTask->status);
+        $this->assertNotNull($repostTask->error);
+        $this->assertSame(PublicationTaskStatus::WAITING, $dependent->status);
         $this->assertNotNull($vkUser);
     }
 
@@ -571,7 +571,7 @@ class VkJobsTest extends TestCase
 
         $likeTask = $likeTask->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $likeTask->status);
-        $this->assertStringContainsString('токен', $likeTask->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $likeTask->error ?? '');
     }
 
     public function test_create_vk_like_job_sets_failed_on_vk_api_exception(): void
@@ -661,7 +661,7 @@ class VkJobsTest extends TestCase
 
         $job = new EndVkLoopStoryJob($task->id);
 
-        $job->handle(...$this->jobDependencies());
+        $job->handle();
 
         $task = $task->fresh();
         $loopStory = $loopStory->fresh();
@@ -735,7 +735,7 @@ class VkJobsTest extends TestCase
         $this->assertCount(1, $batchCalls);
     }
 
-    public function test_edit_vk_product_job_succeeds_when_products_are_missing(): void
+    public function test_edit_vk_product_job_skips_when_products_are_missing(): void
     {
         $offer = Offer::factory()->create();
         VkUser::factory()->create(['agent_id' => $offer->agent_id]);
@@ -759,7 +759,7 @@ class VkJobsTest extends TestCase
         $job->handle($this->vkApi, ...$this->jobDependencies());
 
         $editTask = $editTask->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $editTask->status);
+        $this->assertSame(PublicationTaskStatus::SKIPPED, $editTask->status);
         $this->assertEmpty(array_filter($this->vkApi->calls, fn ($call) => $call['method'] === 'editProductsBatch'));
     }
 
@@ -829,7 +829,7 @@ class VkJobsTest extends TestCase
         $job->handle($this->vkApi, ...$this->jobDependencies());
 
         $archiveTask = $archiveTask->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $archiveTask->status);
+        $this->assertSame(PublicationTaskStatus::SKIPPED, $archiveTask->status);
     }
 
     public function test_create_vk_product_job_chunks_large_group_lists(): void
@@ -920,7 +920,7 @@ class VkJobsTest extends TestCase
         ]);
     }
 
-    public function test_create_vk_product_job_success_when_no_groups_for_city(): void
+    public function test_create_vk_product_job_skips_when_no_groups_for_city(): void
     {
         $postTask = $this->createPostTaskForCity(City::KYZYL->value);
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
@@ -937,7 +937,7 @@ class VkJobsTest extends TestCase
         $job->handle($this->vkApi, ...$this->jobDependencies());
 
         $productTask = $productTask->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $productTask->status);
+        $this->assertSame(PublicationTaskStatus::SKIPPED, $productTask->status);
         $this->assertEmpty(array_filter($this->vkApi->calls, fn ($call) => $call['method'] === 'createProductsBatch'));
     }
 
@@ -1061,7 +1061,7 @@ class VkJobsTest extends TestCase
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
-        $this->assertStringContainsString('токен', $task->error ?? '');
+        $this->assertStringContainsString('подключить ВКонтакте', $task->error ?? '');
     }
 
     public function test_upload_vk_images_job_defers_on_flood_control(): void

@@ -119,6 +119,14 @@ function postingAgent(string $phone = '79953742476', bool $vk = true): Agent
 
 function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100', int $price = 695000, string $status = 'актив', array $photos = [], string $city = 'Кызыл'): Offer
 {
+    if ($photos === [] && $agent->vkUser()->exists()) {
+        $photos = [['url' => 'https://example.test/image.jpg']];
+        $generator = Mockery::mock(VkStoriesGenerator::class);
+        $generator->shouldReceive('generate')->andReturnUsing(
+            static fn () => tempnam(sys_get_temp_dir(), 'fake-story-')
+        );
+        app()->instance(VkStoriesGenerator::class, $generator);
+    }
     $test->withHeader('Authorization', 'Bearer '.config('app.api_key'))->postJson('/offer', ['offers' => [[
         'id' => 53226,
         'code' => $code,
@@ -135,6 +143,7 @@ function sendPostingOffer(TestCase $test, Agent $agent, string $code = '217-100'
         'location' => ['city' => $city, 'address' => 'ул. Калинина, 24'],
         'agent' => ['phone' => '+'.$agent->phone, 'name' => $agent->name],
         'photos' => $photos,
+        'videos' => $photos === [] ? [['url' => 'https://example.test/clip.mp4']] : [],
     ]]])->assertOk();
 
     return Offer::latest('id')->firstOrFail();
@@ -241,7 +250,7 @@ it('blocks queued and manually retried VK tasks and stops cyclic stories after s
     $this->withSession(['is_admin' => true])->postJson("/offers/{$offer->id}/retry")->assertUnprocessable();
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
     expect($loop->refresh()->is_active)->toBeFalse()
-        ->and($this->vk->calls)->toBe([])
+        ->and(array_column($this->vk->calls, 'method'))->toBe(['uploadWallPhoto'])
         ->and(postingState(postingRun($offer, 'test')))->toBe('success');
 });
 
@@ -351,7 +360,7 @@ it('logs the OK API error and publication context without the access token', fun
     $records = $log->getRecords();
 
     expect(postingState($run))->toBe('failed')
-        ->and($run->tasks()->first()->error)->toBe('Не удалось отправить публикацию')
+        ->and($run->tasks()->first()->error)->toBe(\App\Services\Ok\OkPublicationAccess::RECONNECT)
         ->and($records)->toHaveCount(1)
         ->and($records[0]->context)->toMatchArray([
             'publication_id' => $run->id,
@@ -411,7 +420,7 @@ it('keeps internal story cleanup running while VK posting is disabled', function
     $agent = postingAgent();
     $offer = sendPostingOffer($this, $agent);
     $task = $offer->publication->tasks()->where('type', PublicationTaskType::VK_LOOP_STORY)->firstOrFail();
-    $loop = VkLoopStory::create(['offer_id' => $offer->id, 'task_id' => $task->id, 'is_active' => true]);
+    $loop = VkLoopStory::where('task_id', $task->id)->sole();
     $this->vk->reset();
     config(['posting.channels.vk.enabled' => false]);
     $booked = sendPostingOffer($this, $agent, status: 'бронь');
@@ -674,6 +683,7 @@ it('connects different OK profiles to agents in the same admin session', functio
 
     $first = postingAgent(vk: false);
     $second = postingAgent(phone: '79953742477', vk: false);
+    $first->okAccount()->create(['access_token' => 'previous', 'denied_actions' => ['post@profile']]);
     $this->withSession(['is_admin' => true]);
 
     foreach ([$first, $second] as $agent) {
@@ -691,6 +701,7 @@ it('connects different OK profiles to agents in the same admin session', functio
     }
 
     expect($first->okAccount()->firstOrFail()->profile_id)->toBe('101')
+        ->and($first->okAccount()->firstOrFail()->denied_actions)->toBeNull()
         ->and($second->okAccount()->firstOrFail()->profile_id)->toBe('202');
 });
 
@@ -730,7 +741,8 @@ it('reshares listings, updates a group product after a price drop and closes it 
     expect($methods)->toBe(['mediatopic.post', 'mediatopic.post', 'market.add', 'mediatopic.post', 'mediatopic.post', 'market.edit', 'market.setStatus']);
 });
 
-it('repeats an OK moment once after three days and stops after withdrawal', function (): void {
+it('waits three days from a delayed OK moment, repeats once and stops after withdrawal', function (): void {
+    $this->freezeSecond();
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
@@ -738,11 +750,14 @@ it('repeats an OK moment once after three days and stops after withdrawal', func
         new Response(200, [], '"101"'),
         new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["one"]}'),
         new Response(200, [], '{"photos":{"one":{"token":"opaque"}}}'),
+        new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_122"}]}'),
+        new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["two"]}'),
+        new Response(200, [], '{"photos":{"two":{"token":"opaque"}}}'),
         new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_123"}]}'),
     ]);
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
     $this->mock(VkStoriesGenerator::class)
-        ->shouldReceive('generate')->once()->andReturnUsing(function () {
+        ->shouldReceive('generate')->twice()->andReturnUsing(function () {
             $file = tempnam(sys_get_temp_dir(), 'moment');
             file_put_contents($file, 'mock image');
 
@@ -752,22 +767,58 @@ it('repeats an OK moment once after three days and stops after withdrawal', func
     $run = postingRun(sendPostingOffer($this, $agent, $code), 'ok');
     $url = 'https://kyzyl.brokerplus.ru/images/test.jpg';
     $run->offer->images()->create(['original_url' => $url, 'sort_order' => 0]);
-    Http::fake([$url => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
-    $run->tasks()->create([
+    Http::fake([$url => fn () => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
+    $moment = $run->tasks()->create([
         'type' => PublicationTaskType::OK_MOMENT, 'operation' => 'moment', 'action_key' => 'moment',
-        'destination' => 'profile', 'status' => PublicationTaskStatus::SUCCESS, 'external_id' => 'first',
+        'destination' => 'profile', 'status' => PublicationTaskStatus::WAITING,
         'dependent_task_id' => $run->tasks()->where('operation', 'post')->first()->id,
     ]);
-    $this->travel(2)->days();
+    $this->travel(4)->days();
+    $moment->update(['status' => PublicationTaskStatus::QUEUED]);
+    $this->app->call([new CreateOkMomentJob($moment->id), 'handle']);
+    $first = now();
+    expect($moment->refresh()->external_id)->toBe('0_122')
+        ->and($moment->result['moment_published_at'])->toBe($first->toIso8601String())
+        ->and($moment->result['attempt'])->toBe(1);
+    $this->travel(1)->minutes();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    $this->travelTo($first->copy()->addDays(3)->subSecond());
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     expect($mock->count())->toBe(3);
-    $this->travel(2)->days();
+    $this->travel(1)->seconds();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
-    expect($run->tasks()->where('operation', 'moment')->first()->result['repeated_moment'])->toBe('0_123');
+    expect($moment->refresh()->result['repeated_moment'])->toBe('0_123')
+        ->and($moment->result['moment_repeated_at'])->toBe(now()->toIso8601String())
+        ->and($moment->result['moment_published_at'])->toBe($first->toIso8601String());
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    $this->travel(71)->hours();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     sendPostingOffer($this, $agent, $code, status: 'снято');
     $this->travel(4)->days();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+});
+
+it('skips OK moments without reliable publication dates', function (): void {
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $mock = new MockHandler([new Response(200, [], '"101"')]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+    $run = postingRun(sendPostingOffer($this, $agent, 'ok-'.Str::random(8)), 'ok');
+    $moment = $run->tasks()->create([
+        'type' => PublicationTaskType::OK_MOMENT, 'operation' => 'moment', 'action_key' => 'moment',
+        'destination' => 'profile', 'status' => PublicationTaskStatus::SUCCESS, 'external_id' => 'first',
+        'dependent_task_id' => $run->tasks()->where('operation', 'post')->first()->id,
+    ]);
+    $first = now()->toIso8601String();
+    $this->travel(5)->days();
+    foreach ([[], ['moment_published_at' => 'yesterday'], ['moment_published_at' => $first, 'repeated_moment' => 'previous'],
+        ['moment_published_at' => $first, 'moment_repeated_at' => null], ['moment_repeated_at' => now()->toIso8601String()],
+        ['moment_published_at' => $first, 'unconfirmed' => true]] as $result) {
+        $moment->update(['result' => $result]);
+        $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+        expect($moment->refresh()->result)->toBe($result);
+    }
 });
 
 it('runs independent actions after a failure and retries only unfinished tasks in that channel', function (): void {

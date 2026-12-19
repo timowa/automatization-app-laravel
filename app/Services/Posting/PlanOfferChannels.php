@@ -29,7 +29,7 @@ final class PlanOfferChannels
     {
         DB::transaction(function () use ($event): void {
             $offer = Offer::lockForUpdate()->findOrFail($event->newOfferId);
-            if ($offer->skip_reason || (! $offer->posting_pending && $offer->publications()->exists())) {
+            if ($offer->is_draft || $offer->skip_reason || (! $offer->posting_pending && $offer->publications()->exists())) {
                 return;
             }
 

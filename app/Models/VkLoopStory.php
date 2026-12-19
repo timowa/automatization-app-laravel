@@ -20,11 +20,15 @@ class VkLoopStory extends Model
         'task_id',
         'is_active',
         'last_published_at',
+        'last_attempt_at',
+        'next_attempt_at',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
         'last_published_at' => 'datetime',
+        'last_attempt_at' => 'datetime',
+        'next_attempt_at' => 'datetime',
     ];
 
     public function offer(): BelongsTo

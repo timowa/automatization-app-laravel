@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Enums\PublicationTaskStatus;
 use App\Jobs\UploadVkImagesJob;
 use App\Models\Agent;
+use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Services\Monitoring\PublicationObserver;
@@ -64,6 +65,20 @@ final class MetricsTest extends TestCase
         $this->assertSame([], File::files($this->path));
     }
 
+    public function test_validation_logs_only_schema_fields_and_rule_names(): void
+    {
+        $this->withToken('webhook-secret')->postJson('/offer', ['offers' => [[
+            'code' => 'PRIVATE123', 'price' => 'SECRET_PRICE', 'agent' => ['phone' => 'secret_phone'],
+            'photos' => [['url' => ['secret_url']]], 'status' => 'актив',
+        ]]])->assertUnprocessable();
+        $log = File::get($this->path.'/events.log');
+        $this->assertStringContainsString('offers.*.price.Numeric', $log);
+        $this->assertStringContainsString('offers.*.photos.*.url.String', $log);
+        foreach (['PRIVATE123', 'SECRET_PRICE', 'secret_phone', 'secret_url'] as $value) {
+            $this->assertStringNotContainsString($value, $log);
+        }
+    }
+
     public function test_queue_and_task_snapshots_are_read_only_and_have_bounded_labels(): void
     {
         $this->freezeTime();
@@ -112,6 +127,27 @@ final class MetricsTest extends TestCase
         }
     }
 
+    public function test_completed_plans_are_counted_once_and_missing_tasks_are_not_successes(): void
+    {
+        $full = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
+        $partial = Publication::factory()->create(['metadata' => ['expected_actions' => ['a', 'b']]]);
+        $wrong = Publication::factory()->create(['metadata' => ['expected_actions' => ['b']]]);
+        $legacy = Publication::factory()->create();
+        foreach ([$full, $partial, $wrong, $legacy] as $run) {
+            PublicationTask::factory()->for($run)->withStatus(PublicationTaskStatus::SUCCESS)->create(['action_key' => 'a']);
+        }
+        PublicationTask::factory()->for($full)->withStatus(PublicationTaskStatus::SKIPPED)->create(['action_key' => 'b']);
+        PublicationTask::factory()->withStatus(PublicationTaskStatus::CANCELLED)->create();
+        Publication::factory()->create(['state' => 'skipped']);
+        Publication::factory()->create(['state' => 'planning_failed']);
+        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_publications{outcome="complete"} 1', false)
+            ->assertSee('vk19_publications{outcome="incomplete"} 3', false)
+            ->assertSee('vk19_publications{outcome="legacy"} 1', false)
+            ->assertSee('vk19_publications{outcome="skipped"} 1', false)
+            ->assertSee('vk19_publications{outcome="cancelled"} 1', false);
+    }
+
     public function test_webhook_journal_links_requests_and_results_without_exporting_private_fields(): void
     {
         $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
@@ -122,7 +158,7 @@ final class MetricsTest extends TestCase
             'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/private-url',
             'agent' => ['phone' => '+79953742476', 'name' => 'private-name'],
             'location' => ['city' => 'Кызыл', 'address' => 'private-address'],
-            'token' => 'private-token', 'photos' => [],
+            'token' => 'private-token', 'photos' => [['url' => 'https://example.org/private-photo']],
         ];
         $this->withToken('metrics-secret')->postJson('/offer', ['offers' => [['code' => 'private-code']]])->assertUnauthorized();
         $this->withToken('webhook-secret')->postJson('/offer', ['offers' => []])->assertUnprocessable();
@@ -145,7 +181,9 @@ final class MetricsTest extends TestCase
         $this->assertSame('skipped', $publications['ok']['state']);
         $this->assertNull($publications['ok']['scenario']);
         $this->assertNotNull($request->firstWhere('event_name', 'publication.task'));
+        $this->assertContains('queued', $request->where('event_name', 'publication.task')->pluck('context.status')->all());
         $this->assertSame('failed', $events->last()['context']['status']);
+        $this->assertSame('failed', $events->last()['context']['reason_code']);
         $offers = $request->where('event_name', 'webhook.offer')->pluck('context');
         $this->assertSame(['accepted', 'duplicate'], $offers->pluck('result')->all());
         foreach (['code', 'price', 'category', 'stage', 'status'] as $field) {
@@ -163,6 +201,22 @@ final class MetricsTest extends TestCase
         foreach (['217-100', 'sample-1234', 'Кызыл'] as $field) {
             $this->assertStringNotContainsString($field, $text);
         }
+    }
+
+    public function test_drafts_are_counted_separately_and_old_counter_files_remain_readable(): void
+    {
+        Agent::factory()->create(['phone' => '79953742476']);
+        File::put(config('metrics.counters'), '{"accepted":1,"duplicate":1,"skipped":0}');
+        $this->withToken('webhook-secret')->postJson('/offer', ['offers' => [[
+            'id' => 190, 'code' => '219-190', 'price' => 695000, 'stage' => 3, 'status' => 'актив',
+            'category' => 'квартира', 'deal' => 'продажа', 'url' => 'https://example.org/190',
+            'agent' => ['phone' => '+79953742476'],
+            'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
+        ]]])->assertOk();
+        $this->assertStringContainsString('"result":"draft"', File::get($this->path.'/events.log'));
+        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_webhook_offers_total{result="draft"} 1', false)
+            ->assertSee('vk19_webhook_duplicate_ratio 0.333', false);
     }
 
     public function test_broken_collectors_do_not_break_webhook_or_hide_other_metrics(): void

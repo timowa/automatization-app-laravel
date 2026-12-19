@@ -11,7 +11,7 @@ final class WebhookCounters
 {
     private const HTTP_CLASSES = ['2xx', '3xx', '4xx', '5xx'];
 
-    private const RESULTS = ['accepted', 'duplicate', 'skipped'];
+    private const RESULTS = ['accepted', 'duplicate', 'skipped', 'draft'];
 
     /** @param list<array{offer_id: int, result: string}> $offers */
     public function record(int $status, array $offers): void
@@ -48,7 +48,7 @@ final class WebhookCounters
         foreach (self::RESULTS as $result) {
             $metrics->add('webhook_offers_total', 'Committed offers by initial ingestion outcome.', $counts[$result], compact('result'));
         }
-        $total = $counts['accepted'] + $counts['skipped'] + $counts['duplicate'];
+        $total = $counts['accepted'] + $counts['skipped'] + $counts['duplicate'] + $counts['draft'];
         $metrics->add('webhook_duplicate_ratio', 'Fraction of duplicate offers since counter initialization.', $total ? $counts['duplicate'] / $total : 0);
     }
 

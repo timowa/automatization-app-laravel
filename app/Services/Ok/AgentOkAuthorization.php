@@ -48,6 +48,7 @@ class AgentOkAuthorization
         $tokens = $this->client()->exchangeCallback($callback, $state);
 
         $agent->okAccount()->updateOrCreate([], [
+            'denied_actions' => null,
             'profile_id' => $this->fetchProfileId($tokens->accessToken()),
             'access_token' => $tokens->accessToken(),
             'refresh_token' => $tokens->refreshToken(),
