@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
@@ -70,6 +71,9 @@ class ExecuteChannelTaskJob implements ShouldQueue
                 $task->idempotency_key ?? "publication-task:{$task->id}", $publication->scenario->value);
             if ($result === '') {
                 throw new RuntimeException('Missing external ID');
+            }
+            if ($task->type === PublicationTaskType::OK_MOMENT) {
+                $task->result = [...$task->result, 'moment_published_at' => now()->toIso8601String()];
             }
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
         } catch (Throwable $e) {
