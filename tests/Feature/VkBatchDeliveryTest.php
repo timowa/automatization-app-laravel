@@ -90,14 +90,17 @@ it('keeps a failed archive chunk active even when the remaining chunk succeeds',
         ->and(VkProduct::where('is_archived', false)->count())->toBe(25);
 });
 
-it('repeats only explicitly rejected reposts and never posts twice to a confirmed group', function (): void {
+it('ignores inaccessible groups and repeats only explicitly rejected reposts', function (): void {
     $groups = ChannelGroup::factory()->count(2)->create()->pluck('group_id')->map(fn ($id) => (int) $id)->all();
+    $inaccessible = (int) ChannelGroup::factory()->create()->group_id;
     $parent = PublicationTask::factory()->for($this->pub)->withStatus(Status::SUCCESS)->create();
     $post = VkWallPost::factory()->forOffer($this->offer->id)->forTask($parent->id)->create();
     $parent->update(['external_id' => $post->id]);
     $this->task->update(['type' => Type::VK_REPOST, 'dependent_task_id' => $parent->id]);
     $calls = [];
-    $this->api->shouldReceive('createReposts')->twice()->andReturnUsing(function ($user, $post, $ids) use (&$calls): array {
+    $this->api->shouldReceive('repostTargetGroups')->with(Mockery::type('int'), [...$groups, $inaccessible])
+        ->twice()->andReturn($groups);
+    $this->api->shouldReceive('createReposts')->twice()->andReturnUsing(function ($post, $ids) use (&$calls): array {
         $calls[] = $ids;
 
         return array_map(fn ($id) => ['group_id' => $id,

@@ -32,7 +32,6 @@ use VK\Exceptions\VKClientException;
 
 class VkApiService
 {
-    public const NO_REPOST_RIGHTS_MESSAGE = 'Не найдено групп, в которые пользователь имеет право постить';
 
     public const HTTP_TIMEOUT_SECONDS = 30;
 
@@ -464,20 +463,20 @@ class VkApiService
      * @throws VKApiAccessGroupsException
      * @throws Exception
      */
-    public function createReposts(int $userId, string $postId, array $groupIds): array
+    public function repostTargetGroups(int $userId, array $groupIds): array
     {
         $userGroupsResponse = $this->client->groups()->get($this->token, [
             'user_id' => $userId,
             'filter' => 'admin,editor,moder',
         ]);
 
-        $userGroups = self::groupIdsUserCanPost($userGroupsResponse['items'] ?? [], $groupIds);
+        return self::groupIdsUserCanPost($userGroupsResponse['items'] ?? [], $groupIds);
+    }
 
-        if (count($userGroups) < 1) {
-            throw new Exception(self::NO_REPOST_RIGHTS_MESSAGE);
-        }
-
-        $groupIdsJson = json_encode(array_values($userGroups));
+    /** @param list<int> $groupIds Groups already filtered by the agent's VK roles. */
+    public function createReposts(string $postId, array $groupIds): array
+    {
+        $groupIdsJson = json_encode(array_values($groupIds));
         $postId = 'wall'.$postId;
 
         $code = <<<VKSCRIPT
@@ -500,12 +499,7 @@ class VkApiService
         return result;
 VKSCRIPT;
 
-        $rows = $this->executeBatch($code);
-        foreach (array_diff($groupIds, $userGroups) as $denied) {
-            $rows[] = ['group_id' => (int) $denied, 'response' => false];
-        }
-
-        return $rows;
+        return $this->executeBatch($code);
     }
 
     /**

@@ -223,12 +223,14 @@ class FakeVkApiService extends VkApiService
         return $results;
     }
 
-    public function createReposts(int $userId, string $postId, array $groupIds): array
+    public function repostTargetGroups(int $userId, array $groupIds): array
+    {
+        return $this->noRepostRights ? [] : $groupIds;
+    }
+
+    public function createReposts(string $postId, array $groupIds): array
     {
         $this->calls[] = ['method' => 'createReposts', 'post_id' => $postId, 'args' => $groupIds];
-        if ($this->noRepostRights) {
-            throw new \Exception(VkApiService::NO_REPOST_RIGHTS_MESSAGE);
-        }
         $this->maybeFail('createReposts');
 
         return array_map(fn ($groupId) => [

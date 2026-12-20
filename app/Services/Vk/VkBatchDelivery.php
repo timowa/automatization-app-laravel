@@ -91,14 +91,10 @@ final class VkBatchDelivery
                 $rows = $send($chunk);
             } catch (Throwable $e) {
                 $this->logFailure($e);
-                $denied = $e->getMessage() === VkApiService::NO_REPOST_RIGHTS_MESSAGE;
-                if ($denied || ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true))) {
+                if ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true)) {
                     $states = array_diff_key($states, array_flip($chunk));
                     $result['vk_reposts'] = $states;
                     $this->task->update(['result' => $result]);
-                    if ($denied) {
-                        continue;
-                    }
                     throw $e;
                 }
                 throw new RuntimeException(VkCreationAttempt::UNCERTAIN, previous: $e);
@@ -120,12 +116,12 @@ final class VkBatchDelivery
             $this->task->update(['result' => $result]);
         }
 
-        if (in_array(null, $states, true)) {
+        if (in_array(null, array_intersect_key($states, array_flip($groups)), true)) {
             throw new RuntimeException(VkCreationAttempt::UNCERTAIN);
         }
         $missing = count(array_diff($groups, array_keys($states)));
         if ($missing > 0) {
-            throw new RuntimeException("ВКонтакте отклонил репосты. Проверьте права в группах. Осталось групп — {$missing}.");
+            throw new RuntimeException("ВКонтакте отклонил репосты в доступных группах. Осталось групп — {$missing}.");
         }
     }
 
