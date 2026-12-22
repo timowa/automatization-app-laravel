@@ -457,16 +457,16 @@ document.addEventListener('DOMContentLoaded', function () {
     ]);
 
     const taskStatusIcon = (task) => {
-        let svg = `<svg class="w-4 h-4 text-gray-400 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
+        let svg = `@include('partials.task-icon-loading')`;
         if (task.status === 'success') {
-            svg = `<svg class="w-4 h-4 text-green-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>`;
+            svg = `@include('partials.task-icon-available')`;
         } else if (task.status === 'skipped' || task.status === 'cancelled') {
             svg = '<span class="text-gray-500">—</span>';
         } else if (task.status === 'failed') {
-            svg = `<svg class="w-4 h-4 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>`;
+            svg = `@include('partials.task-icon-unavailable')`;
         }
 
-        return `<span class="inline-flex" title="${escapeAttr(task.tooltip || task.status_label)}">${svg}</span>`;
+        return `<span class="inline-flex cursor-pointer" title="${escapeAttr(task.tooltip || task.status_label)}">${svg}</span>`;
     };
 
     const renderTasksHtml = (tasks) => {

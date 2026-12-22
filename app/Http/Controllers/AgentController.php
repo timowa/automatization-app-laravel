@@ -20,6 +20,7 @@ use App\Models\Agent;
 use App\Models\Setting;
 use App\Models\VkUser;
 use App\Services\Ok\AgentOkAuthorization;
+use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\Posting\ChannelRegistry;
 use App\Services\Vk\VkApiService;
 use Carbon\CarbonInterface;
@@ -174,7 +175,9 @@ class AgentController extends Controller
             ];
         }
 
-        return view('agent-form', compact('agent', 'vkUser', 'statsByOffer', 'scenarioOrder', 'okConnected', 'okProfileId', 'okConfigured', 'postingChannels'));
+        $vkGroups = app(ChannelGroupDirectory::class)->vkGroups();
+
+        return view('agent-form', compact('agent', 'vkUser', 'vkGroups', 'statsByOffer', 'scenarioOrder', 'okConnected', 'okProfileId', 'okConfigured', 'postingChannels'));
     }
 
     public function updateSettings(UpdateAgentSettingsRequest $request, int $id): JsonResponse

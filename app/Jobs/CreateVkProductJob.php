@@ -59,13 +59,13 @@ class CreateVkProductJob implements ShouldQueue
             return;
         }
 
-        if (! app(PostingTaskGate::class)->check($task)) {
+        if (! app(PostingTaskGate::class)->check($task, logFailure: true)) {
             return;
         }
 
         try {
             $parentTask = $task->parentTask;
-            $postId = $parentTask->external_id;
+            $postId = $parentTask?->external_id;
             $post = VkWallPost::find($postId);
 
             if (! $post) {
@@ -235,6 +235,9 @@ class CreateVkProductJob implements ShouldQueue
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());
+            Log::channel($task->type->logChannel())->warning($e->getMessage(), [
+                'task_id' => $this->taskId,
+            ]);
             Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {

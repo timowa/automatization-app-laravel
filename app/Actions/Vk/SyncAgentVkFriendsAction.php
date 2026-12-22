@@ -73,11 +73,11 @@ final class SyncAgentVkFriendsAction
 
     /**
      * Возвращает число сохранённых друзей.
-     * null — список обновлялся меньше недели назад и синхронизация пропущена.
+     * null — список обновлялся меньше суток назад и синхронизация пропущена.
      */
     public function execute(VkUser $vkUser, bool $force = false): ?int
     {
-        if (! $force && $this->syncedWithinWeek($vkUser)) {
+        if (! $force && $this->syncedWithinDay($vkUser)) {
             return null;
         }
 
@@ -167,10 +167,10 @@ final class SyncAgentVkFriendsAction
         $query->delete();
     }
 
-    private function syncedWithinWeek(VkUser $vkUser): bool
+    private function syncedWithinDay(VkUser $vkUser): bool
     {
         $syncedAt = $vkUser->friends_synced_at;
 
-        return $syncedAt !== null && $syncedAt->gt(now()->subWeek());
+        return $syncedAt !== null && $syncedAt->gt(now()->subHours(24));
     }
 }

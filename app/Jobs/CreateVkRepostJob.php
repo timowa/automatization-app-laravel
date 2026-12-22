@@ -105,14 +105,16 @@ class CreateVkRepostJob implements ShouldQueue
 
             $vkApi->setToken($vkUser->getToken());
             $groupIds = $vkApi->repostTargetGroups((int) $vkUser->vk_user_id, $groupIds);
+            if ($groupIds === [] && array_filter($task->result['vk_reposts'] ?? []) === []) {
+                throw new \RuntimeException('Нет групп ВКонтакте, в которых агент может сделать репост.');
+            }
+
             (new VkBatchDelivery($task))->reposts($groupIds, fn (array $chunk): array =>
                 $vkApi->createReposts($post->getFullId(), $chunk));
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
-            Log::channel('job')->info($groupIds === []
-                ? 'Репост не выполнен: у агента нет доступных групп'
-                : 'Репосты по офферу выполнены', [
+            Log::channel('job')->info('Репосты по офферу выполнены', [
                 'offer' => $offer->code,
                 'post_id' => $post->id,
                 'group_ids' => $groupIds,

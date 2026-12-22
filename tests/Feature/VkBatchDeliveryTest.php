@@ -114,6 +114,31 @@ it('ignores inaccessible groups and repeats only explicitly rejected reposts', f
     expect($this->task->refresh()->status)->toBe(Status::SUCCESS)->and($calls)->toBe([$groups, [$groups[1]]]);
 });
 
+it('requires a confirmed repost if no groups are accessible on retry', function (int|bool|null $confirmation, Status $expectedStatus): void {
+    $groupId = (int) ChannelGroup::factory()->create()->group_id;
+    $parent = PublicationTask::factory()->for($this->pub)->withStatus(Status::SUCCESS)->create();
+    $post = VkWallPost::factory()->forOffer($this->offer->id)->forTask($parent->id)->create();
+    $parent->update(['external_id' => $post->id]);
+    $this->task->update([
+        'type' => Type::VK_REPOST,
+        'dependent_task_id' => $parent->id,
+        'status' => Status::FAILED,
+        'result' => ['vk_creation_claimed' => true, 'vk_reposts' => [$groupId => $confirmation]],
+    ]);
+    $this->api->shouldReceive('repostTargetGroups')->with(Mockery::type('int'), [$groupId])->once()->andReturn([]);
+    $this->api->shouldNotReceive('createReposts');
+
+    $this->artisan('publication:task-repeat', ['taskId' => $this->task->id])->assertSuccessful();
+    $this->app->call([new CreateVkRepostJob($this->task->id), 'handle']);
+
+    expect($this->task->refresh()->status)->toBe($expectedStatus)
+        ->and($this->task->result['vk_reposts'])->toBe([$groupId => $confirmation]);
+})->with([
+    'post ID' => [123, Status::SUCCESS],
+    'confirmation without post ID' => [true, Status::SUCCESS],
+    'unconfirmed' => [null, Status::FAILED],
+]);
+
 it('leaves an unconfirmed repost blocked on a later delivery', function (): void {
     $attempt = new VkBatchDelivery($this->task);
     expect(fn () => $attempt->reposts([11], fn () => []))->toThrow(RuntimeException::class, VkCreationAttempt::UNCERTAIN);

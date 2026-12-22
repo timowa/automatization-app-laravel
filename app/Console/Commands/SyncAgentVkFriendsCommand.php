@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class SyncAgentVkFriendsCommand extends Command
 {
-    protected $signature = 'vk:sync-friends {--force : Обновить списки, даже если они синхронизировались меньше недели назад}';
+    protected $signature = 'vk:sync-friends {--force : Обновить списки, даже если они синхронизировались меньше суток назад}';
 
     protected $description = 'Обновление списков друзей VK агентов';
 
@@ -39,9 +39,6 @@ class SyncAgentVkFriendsCommand extends Command
 
                 if ($count === null) {
                     $skippedAgents++;
-                    Log::channel('job')->info('Список друзей VK пропущен: обновлялся меньше недели назад', [
-                        'agent_id' => $vkUser->getAgentId(),
-                    ]);
 
                     continue;
                 }

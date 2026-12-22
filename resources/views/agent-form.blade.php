@@ -46,6 +46,7 @@
                 <div class="flex flex-wrap gap-2">
                     <a href="/agents/change-token/{{ $agent->id }}" class="rounded-md bg-[#0065d1] px-4 py-2 text-sm font-medium text-white hover:bg-[#0054af]">Обновить токен</a>
                     <button type="button" class="check-token-permissions rounded-md border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-100 disabled:opacity-50" data-url="/agents/token-permissions/{{ $agent->id }}" data-csrf="{{ csrf_token() }}">Получить права токена</button>
+                    @include('partials.agent-vk-group-check', ['groups' => $vkGroups ?? []])
                 </div>
             </fieldset>
 

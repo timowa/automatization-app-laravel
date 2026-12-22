@@ -287,7 +287,7 @@ class VkJobsTest extends TestCase
         $this->assertEmpty(array_filter($this->vkApi->calls, fn ($call) => $call['method'] === 'createReposts'));
     }
 
-    public function test_create_vk_repost_job_finishes_without_error_when_user_has_no_posting_rights(): void
+    public function test_create_vk_repost_job_fails_when_user_has_no_posting_rights(): void
     {
         ChannelGroup::factory()->create(['city' => City::KYZYL->value]);
         $postTask = $this->createPostTaskForCity(City::KYZYL->value);
@@ -314,9 +314,9 @@ class VkJobsTest extends TestCase
 
         $repostTask = $repostTask->fresh();
         $dependent = $dependent->fresh();
-        $this->assertSame(PublicationTaskStatus::SUCCESS, $repostTask->status);
-        $this->assertNull($repostTask->error);
-        $this->assertSame(PublicationTaskStatus::QUEUED, $dependent->status);
+        $this->assertSame(PublicationTaskStatus::FAILED, $repostTask->status);
+        $this->assertSame('Нет групп ВКонтакте, в которых агент может сделать репост.', $repostTask->error);
+        $this->assertSame(PublicationTaskStatus::WAITING, $dependent->status);
         $this->assertEmpty(array_filter($this->vkApi->calls, fn ($call) => $call['method'] === 'createReposts'));
         $this->assertNotNull($vkUser);
     }

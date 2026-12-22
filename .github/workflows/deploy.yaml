@@ -26,23 +26,24 @@ jobs:
             git merge --ff-only origin/master
             test "$(git rev-parse HEAD)" = "${{ github.sha }}"
 
-            docker exec vk19-app composer install \
+            docker exec vk19-app composer install --no-scripts \
               --no-interaction \
               --prefer-dist \
               --no-dev \
               --optimize-autoloader
 
+            docker exec -u www-data vk19-app composer run-script --no-dev post-autoload-dump
             docker exec vk19-app npm ci
             docker exec vk19-app npm run build
 
-            docker exec vk19-app php artisan migrate --force
-            docker exec vk19-app php artisan optimize:clear
-            docker exec vk19-app php artisan optimize
+            docker exec -u www-data vk19-app php artisan migrate --force
+            docker exec -u www-data vk19-app php artisan optimize:clear
+            docker exec -u www-data vk19-app php artisan optimize
             if [ "${{ contains(github.event.head_commit.message, '[no notify]') }}" != true ]; then
-              docker exec vk19-app php artisan vk:notify-changelog
+              docker exec -u www-data vk19-app php artisan vk:notify-changelog
             fi
 
-            docker exec vk19-app php artisan queue:restart
+            docker exec -u www-data vk19-app php artisan queue:restart
             echo "RELEASE $(git rev-parse HEAD)"
 
       - name: Verify December release without modifying tasks

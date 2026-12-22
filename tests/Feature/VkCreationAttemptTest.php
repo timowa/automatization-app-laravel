@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Jobs\CreateVkPostJob;
+use App\Jobs\CreateVkProductJob;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
@@ -14,6 +15,7 @@ use App\Services\Vk\FakeVkApiService;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -106,6 +108,31 @@ it('restores confirmed products and blocks unconfirmed groups even after retry',
     expect(collect($this->api->calls)->where('method', 'createProductsBatch')->pluck('group_id')->all())
         ->toBe([(int) $groups[2]->group_id]);
 });
+
+it('logs the reason product creation failed to the VK product channel', function (bool $hasToken, string $reason): void {
+    $task = vkDependentCreationTask($this->task, PublicationTaskType::VK_CREATE_PRODUCT);
+    if ($hasToken) {
+        $this->task->update(['external_id' => null]);
+    } else {
+        $task->publication->offer->agent->vkUser->update(['is_token_available' => false]);
+    }
+
+    Log::shouldReceive('channel')->once()->with('vk-products')->andReturnSelf();
+    Log::shouldReceive('warning')->once()->with($reason, ['task_id' => $task->id]);
+    Log::shouldReceive('channel')->once()->with('job')->andReturnSelf();
+    Log::shouldReceive('warning')->once()->with(
+        $hasToken ? 'Ошибка создания товаров по офферу' : 'Отправка задачи остановлена',
+        ['task_id' => $task->id],
+    );
+
+    $this->app->call([new CreateVkProductJob($task->id), 'handle']);
+
+    expect($task->refresh()->status)->toBe(PublicationTaskStatus::FAILED)
+        ->and($task->error)->toBe($reason);
+})->with([
+    'missing post' => [true, 'Пост не найден'],
+    'unavailable token' => [false, 'Нет доступа к странице. Агенту нужно заново подключить ВКонтакте.'],
+]);
 
 it('retries only missing images with a bounded delay and ignores duplicate delivery', function (): void {
     $this->task->update(['type' => PublicationTaskType::VK_UPLOAD_IMAGES]);

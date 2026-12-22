@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AgentController;
+use App\Http\Controllers\AgentVkGroupCheckController;
 use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChannelGroupController;
@@ -49,6 +50,9 @@ Route::middleware(AdminAuthMiddleware::class)->group(function () {
     Route::post('/agents/delete/{id}', [AgentController::class, 'delete']);
     Route::get('/agents/change-token/{id}', [AgentController::class, 'changeToken']);
     Route::post('/agents/update-token/{id}', [AgentController::class, 'updateToken']);
+    Route::post('/agents/{agent}/vk-group-check', [AgentVkGroupCheckController::class, 'store'])->whereNumber('agent');
+    Route::get('/agents/{agent}/vk-group-check/{check}', [AgentVkGroupCheckController::class, 'show'])
+        ->whereNumber('agent')->whereUuid('check');
     Route::post('/agents/token-permissions/{id}', [AgentController::class, 'getTokenPermissions']);
     Route::get('/offers', [OfferAdminController::class, 'index'])->name('offers.index');
     Route::get('/offers/{offer}/tasks', [OfferAdminController::class, 'tasks'])->whereNumber('offer')->name('offers.tasks');

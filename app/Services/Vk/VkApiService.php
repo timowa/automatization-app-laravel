@@ -578,6 +578,7 @@ VKSCRIPT;
         $friends = [];
         $offset = 0;
         $count = 5000;
+        $total = null;
 
         do {
             $response = $this->client->friends()->get($this->token, [
@@ -587,16 +588,29 @@ VKSCRIPT;
                 'offset' => $offset,
             ]);
 
-            $items = $response['items'] ?? [];
-            $friends = array_merge($friends, $items);
-            $offset += count($items);
+            $total ??= $response['count'] ?? null;
+            $items = $response['items'] ?? null;
+            if (! is_int($total) || $total < 0 || ($response['count'] ?? null) !== $total
+                || ! is_array($items) || ($items === [] && $offset < $total)
+                || $offset + count($items) > $total) {
+                throw new \RuntimeException('ВКонтакте вернул неполный или некорректный список друзей.');
+            }
 
-            if ($offset < (int) ($response['count'] ?? 0)) {
+            foreach ($items as $item) {
+                $id = $item['id'] ?? null;
+                if (! is_int($id) || $id <= 0 || isset($friends[$id])) {
+                    throw new \RuntimeException('В списке друзей ВКонтакте отсутствует или повторяется идентификатор.');
+                }
+                $friends[$id] = $item;
+            }
+
+            $offset = count($friends);
+            if ($offset < $total) {
                 usleep(350_000);
             }
-        } while ($items !== [] && $offset < (int) ($response['count'] ?? 0));
+        } while ($offset < $total);
 
-        return $friends;
+        return array_values($friends);
     }
 
     /**
@@ -1029,6 +1043,37 @@ VKSCRIPT;
         ]);
 
         return $address['upload_url'];
+    }
+
+    /** @param list<int> $groupIds
+     * @return array<int, bool>
+     */
+    public function groupAvailability(int $userId, array $groupIds): array
+    {
+        $batch = $this->executeCall(<<<VKSCRIPT
+            return API.groups.get({"user_id": {$userId}, "filter": "admin,editor,moder", "extended": 0, "count": 1000});
+            VKSCRIPT);
+        $groups = $batch['response'];
+        $items = $groups['items'] ?? null;
+        if ($batch['execute_errors'] !== [] || ! is_array($items) || ! array_is_list($items)
+            || ($groups['count'] ?? null) !== count($items)) {
+            throw new VKClientException('ВКонтакте не вернул полный список групп.');
+        }
+
+        $available = [];
+        foreach ($items as $id) {
+            if (! is_int($id) || $id <= 0) {
+                throw new VKClientException('ВКонтакте вернул неверный номер группы.');
+            }
+            $available[$id] = true;
+        }
+
+        $result = [];
+        foreach ($groupIds as $id) {
+            $result[$id] = isset($available[$id]);
+        }
+
+        return $result;
     }
 
     public function getGroupsWithMarketForUser(int $userId): array

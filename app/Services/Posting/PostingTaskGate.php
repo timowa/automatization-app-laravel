@@ -56,7 +56,7 @@ final class PostingTaskGate
         return null;
     }
 
-    public function check(PublicationTask $task): bool
+    public function check(PublicationTask $task, bool $logFailure = false): bool
     {
         if ($task->dependent_task_id && (new PublicationTaskDependencyResolver)->blocker($task) !== null) {
             $task->update(['status' => PublicationTaskStatus::WAITING]);
@@ -72,6 +72,9 @@ final class PostingTaskGate
             (new PublicationTaskDependencyResolver)->cancelBranch($task, $reason);
         } else {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+            if ($logFailure) {
+                Log::channel($task->type->logChannel())->warning($reason, ['task_id' => $task->id]);
+            }
         }
         Log::channel('job')->warning('Отправка задачи остановлена', ['task_id' => $task->id]);
 

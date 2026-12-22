@@ -19,6 +19,17 @@ final class ChannelGroupDirectory
         return DB::table('channel_groups')->orderByDesc('id')->get();
     }
 
+    /** @return list<array{id: int, name: string}> */
+    public function vkGroups(): array
+    {
+        return DB::table('channel_groups')->where('channel', PostingChannel::VK->value)
+            ->orderBy('city')->orderBy('group_id')->get(['group_id', 'city'])
+            ->map(static fn (object $row): array => [
+                'id' => (int) $row->group_id,
+                'name' => City::tryFrom((int) $row->city)?->label() ?? 'Группа',
+            ])->all();
+    }
+
     public function hasGroups(PostingChannel $channel): bool
     {
         return DB::table('channel_groups')->where('channel', $channel->value)->exists();

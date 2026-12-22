@@ -326,12 +326,12 @@ class AgentVkFriendsTest extends TestCase
         $this->assertSame(0, AgentVkFriend::query()->where('agent_id', $agent->id)->count());
     }
 
-    public function test_sync_is_skipped_for_a_week_unless_forced(): void
+    public function test_sync_is_skipped_for_a_day_unless_forced(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-13 12:00:00'));
 
         $agent = Agent::factory()->create();
-        $syncedAt = Carbon::parse('2026-10-10 12:00:00');
+        $syncedAt = Carbon::parse('2026-10-12 12:00:01');
         $vkUser = VkUser::factory()->create([
             'agent_id' => $agent->id,
             'vk_user_id' => 500,
@@ -363,7 +363,7 @@ class AgentVkFriendsTest extends TestCase
             'first_name' => 'Пётр',
         ]);
 
-        $vkUser->friends_synced_at = Carbon::parse('2026-10-01 12:00:00');
+        $vkUser->friends_synced_at = Carbon::parse('2026-10-12 12:00:00');
         $vkUser->save();
         $fake->calls = [];
         $fake->friendsResponse = [[
@@ -376,14 +376,14 @@ class AgentVkFriendsTest extends TestCase
         $this->assertNotSame([], $fake->calls);
     }
 
-    public function test_command_skips_recent_sync_and_schedule_is_weekly(): void
+    public function test_command_skips_recent_sync_and_schedule_runs_every_ten_minutes(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-13 12:00:00'));
 
         $agent = Agent::factory()->create();
         VkUser::factory()->create([
             'agent_id' => $agent->id,
-            'friends_synced_at' => Carbon::parse('2026-10-12 12:00:00'),
+            'friends_synced_at' => Carbon::parse('2026-10-12 12:00:01'),
             'is_token_available' => 1,
         ]);
 
@@ -406,7 +406,7 @@ class AgentVkFriendsTest extends TestCase
             ->first(fn (object $event): bool => str_contains((string) $event->command, 'vk:sync-friends'));
 
         $this->assertNotNull($event);
-        $this->assertSame('0 2 * * 1', $event->expression);
+        $this->assertSame('*/10 * * * *', $event->expression);
     }
 
     public function test_friends_sync_retries_connection_timeout(): void
