@@ -547,6 +547,7 @@ class AgentController extends Controller
             viewJson(true, [json_encode($response, JSON_UNESCAPED_UNICODE)]);
         } catch (\Throwable $e) {
             Log::channel('check_tokens')->error('Ошибка получения прав токена: '.$e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $id,
                 'vk_user_id' => $vkUser->vk_user_id,
             ]);

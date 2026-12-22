@@ -28,6 +28,7 @@ final class CheckVkGroupAccessJob implements ShouldQueue
     {
         $key = self::key($this->agentId, $this->checkId);
         $message = 'Не удалось получить список групп ВКонтакте. Попробуйте ещё раз.';
+        $context = ['agent_id' => $this->agentId, 'check_id' => $this->checkId];
         try {
             $user = Agent::find($this->agentId)?->vkUser;
             if (! $user || ! $user->is_token_available || blank($user->getToken()) || (int) $user->vk_user_id <= 0) {
@@ -36,12 +37,15 @@ final class CheckVkGroupAccessJob implements ShouldQueue
             }
 
             $api->setToken($user->getToken());
-            $groups = $api->groupAvailability((int) $user->vk_user_id, array_column($directory->vkGroups(), 'id'));
+            $groupIds = array_column($directory->vkGroups(), 'id');
+            $context += ['vk_user_id' => (int) $user->vk_user_id, 'group_ids' => $groupIds, 'method' => 'groups.get'];
+            $groups = $api->groupAvailability((int) $user->vk_user_id, $groupIds);
             $result = ['status' => 'done', 'groups' => $groups];
         } catch (Throwable $e) {
-            Log::channel('vk-api')->warning('Ошибка проверки доступности групп', [
-                'agent_id' => $this->agentId,
+            Log::channel('job')->warning('Ошибка проверки доступности групп', ['agent_id' => $this->agentId, 'check_id' => $this->checkId]);
+            Log::channel('vk-api')->error('Ошибка проверки доступности групп', $context + [
                 'error_type' => $e::class,
+                'exception' => $e,
                 'error_code' => $e->getCode(),
             ]);
             $result = ['status' => 'failed', 'message' => $message];

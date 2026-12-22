@@ -13,6 +13,7 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -64,3 +65,48 @@ it('uses one execute with the selected VK user and rejects incomplete responses'
     [['response' => ['count' => 2, 'items' => [111]]], false],
     [['response' => false, 'execute_errors' => [['error_code' => 5]]], false],
 ]);
+
+it('keeps the group check error and trace only in the API log', function (): void {
+    $agent = Agent::factory()->create();
+    VkUser::factory()->create(['agent_id' => $agent->id, 'vk_user_id' => 5234]);
+    ChannelGroup::factory()->create(['group_id' => 111]);
+    $api = new VkApiService;
+    $api->setToken('test-token');
+    $body = ['response' => false, 'execute_errors' => [['error_code' => 5, 'error_msg' => 'Denied test-token']]];
+    $mock = new MockHandler([new Response(200, [], json_encode($body))]);
+    (new ReflectionProperty($api, 'http'))->setValue($api, new Client(['handler' => HandlerStack::create($mock)]));
+    $client = Mockery::mock(VkApiService::class);
+    $client->shouldReceive('setToken')->once();
+    $client->shouldReceive('groupAvailability')->once()->andReturnUsing($api->groupAvailability(...));
+
+    $paths = [];
+    try {
+        foreach (['job', 'vk-api'] as $channel) {
+            $paths[$channel] = storage_path('framework/'.uniqid($channel).'.log');
+            config(["logging.channels.{$channel}" => [
+                'driver' => 'single', 'path' => $paths[$channel],
+                'tap' => [\App\Logging\ConfigureStructuredLogging::class.':'.$channel],
+            ]]);
+            Log::forgetChannel($channel);
+        }
+
+        $this->app->call([new CheckVkGroupAccessJob($agent->id, 'check'), 'handle'], ['api' => $client]);
+        $summary = file_get_contents($paths['job']);
+        $detail = file_get_contents($paths['vk-api']);
+        $row = json_decode($detail, true, flags: JSON_THROW_ON_ERROR);
+        expect($summary)->toContain('WARNING')->not->toContain('Denied', 'stack_trace', 'test-token')
+            ->and($detail)->not->toContain('test-token')
+            ->and($row['level'])->toBe('ERROR')
+            ->and($row['exception_code'])->toBe(5)
+            ->and($row['exception_message'])->toContain('Denied')
+            ->and($row['stack_trace'])->toContain('CheckVkGroupAccessJob.php')
+            ->and($row['context']['group_ids'])->toBe([111]);
+    } finally {
+        foreach ($paths as $channel => $path) {
+            Log::forgetChannel($channel);
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+});

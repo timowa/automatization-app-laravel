@@ -21,7 +21,8 @@ class OfferController extends Controller
 
             return response('OK', 200);
         } catch (Throwable $th) {
-            Log::channel('job')->error($th->getMessage(), ['trace' => $th->getTraceAsString()]);
+            Log::channel('job')->warning('Ошибка приёма объектов');
+            Log::channel('posting')->error('Ошибка приёма объектов', ['exception' => $th]);
             return response('Error', 502);
         }
     }

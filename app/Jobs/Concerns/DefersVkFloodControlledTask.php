@@ -23,6 +23,11 @@ trait DefersVkFloodControlledTask
             return false;
         }
 
+        Log::channel($task->type->logChannel())->warning('ВКонтакте ограничил частоту запросов', [
+            'task_id' => $task->id,
+            'attempt' => $this->floodAttempt + 1,
+            'exception' => $e,
+        ]);
         Log::channel('job')->warning('Задача отложена: ВКонтакте просит подождать', [
             'task_id' => $task->id,
             'attempt' => $this->floodAttempt + 1,

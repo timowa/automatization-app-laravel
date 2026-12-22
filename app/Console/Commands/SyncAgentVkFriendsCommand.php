@@ -56,6 +56,7 @@ class SyncAgentVkFriendsCommand extends Command
                     'agent_id' => $vkUser->getAgentId(),
                 ]);
                 Log::channel('vk-sync')->error($e->getMessage(), [
+                    'exception' => $e,
                     'agent_id' => $vkUser->getAgentId(),
                     'vk_user_id' => $vkUser->vk_user_id,
                 ]);

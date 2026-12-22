@@ -81,6 +81,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
                 'agent_id' => $agent->id,
             ]);
             Log::channel('llm')->error($e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $agent->id,
             ]);
 
@@ -119,6 +120,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
                 'agent_id' => $agent->id,
             ]);
             Log::channel('vk')->error($e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $agent->id,
             ]);
         } catch (\Throwable $e) {
@@ -126,6 +128,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
                 'agent_id' => $agent->id,
             ]);
             Log::channel('vk')->error($e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $agent->id,
             ]);
         }

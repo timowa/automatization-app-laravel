@@ -33,15 +33,18 @@ class ReceiveOfferWebhookAction
             try {
                 $offerData = $this->offerParser->parse($v);
             } catch (OfferParserException $e) {
-                Log::channel('job')->warning($e->getMessage(), ['offerData' => $v]);
+                Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
+                Log::channel('posting')->error('Ошибка обработки объекта', [
+                    'code' => $v['code'] ?? null,
+                    'exception' => $e,
+                ]);
                 $this->persistSkippedOffer($this->offerParser->buildSkippedOfferData($v, $e->getMessage()));
                 continue;
             } catch (\Throwable $th) {
-                Log::channel('job')->error($th->getMessage(), [
-                    'offerData' => $v,
-                    'trace' => $th->getTraceAsString(),
-                    'file' => $th->getFile(),
-                    'line' => $th->getLine(),
+                Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
+                Log::channel('posting')->error('Ошибка обработки объекта', [
+                    'code' => $v['code'] ?? null,
+                    'exception' => $th,
                 ]);
                 $this->persistSkippedOffer(
                     $this->offerParser->buildSkippedOfferData($v, 'Ошибка обработки оффера')
@@ -66,6 +69,7 @@ class ReceiveOfferWebhookAction
                 Log::channel('posting')->error('Не удалось поставить обработку оффера в очередь', [
                     'offer_id' => $offer->id,
                     'error_type' => $e::class,
+                    'exception' => $e,
                 ]);
             }
         }

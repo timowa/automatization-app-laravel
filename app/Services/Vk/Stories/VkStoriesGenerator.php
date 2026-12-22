@@ -98,7 +98,7 @@ class VkStoriesGenerator
                 throw new StoryPublicationSkippedException($message, previous: $e);
             }
 
-            Log::channel($logChannel)->error('Ошибка генерации изображения истории: '.$e->getMessage());
+            Log::channel($logChannel)->error('Ошибка генерации изображения истории: '.$e->getMessage(), ['exception' => $e]);
             throw $e;
         } finally {
             $this->deleteTemporaryImage($imagePath);

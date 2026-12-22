@@ -122,6 +122,7 @@ class PublishLoopStoriesCommand extends Command
                         'post_id' => $post->id,
                     ]);
                     Log::channel('vk-stories')->error($e->getMessage(), [
+                        'exception' => $e,
                         'loop_story_id' => $loopStory->id,
                         'post_id' => $post->id,
                     ]);
@@ -184,13 +185,14 @@ class PublishLoopStoriesCommand extends Command
                     ]);
                 } elseif ($e instanceof VkStorySaveOutcomeUnknownException) {
                     $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
-                    Log::channel('vk-stories')->warning($e->getMessage(), ['loop_story_id' => $loopStory->id]);
+                    Log::channel('vk-stories')->warning($e->getMessage(), ['exception' => $e, 'loop_story_id' => $loopStory->id]);
                     Log::channel('job')->warning('Повтор истории приостановлен до проверки результата', [
                         'loop_story_id' => $loopStory->id,
                     ]);
                 } elseif ($this->shouldStopLoop($e)) {
                     $loopStory->update(['is_active' => false, 'next_attempt_at' => null]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
+                        'exception' => $e,
                         'loop_story_id' => $loopStory->id,
                     ]);
                     Log::channel('job')->warning('Повторная публикация истории остановлена: ссылка на фото недоступна', [
@@ -201,6 +203,7 @@ class PublishLoopStoriesCommand extends Command
                 } elseif ($this->shouldPostponeLoopRetry($e)) {
                     $loopStory->update(['next_attempt_at' => now()->addDays(3)->setTime(10, 0)]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
+                        'exception' => $e,
                         'loop_story_id' => $loopStory->id,
                     ]);
                     Log::channel('job')->warning('Повторная публикация истории пропущена', [
@@ -211,6 +214,7 @@ class PublishLoopStoriesCommand extends Command
                         'loop_story_id' => $loopStory->id,
                     ]);
                     Log::channel('vk-stories')->warning($e->getMessage(), [
+                        'exception' => $e,
                         'loop_story_id' => $loopStory->id,
                     ]);
                 } else {
@@ -218,6 +222,7 @@ class PublishLoopStoriesCommand extends Command
                         'loop_story_id' => $loopStory->id,
                     ]);
                     Log::channel('vk-stories')->error($e->getMessage(), [
+                        'exception' => $e,
                         'loop_story_id' => $loopStory->id,
                     ]);
                 }

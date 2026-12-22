@@ -97,6 +97,7 @@ class SyncVkUserAction
             return true;
         } catch (Throwable $e) {
             Log::channel('vk-sync')->error('Ошибка синхронизации VK: '.$e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $vkUser->getAgentId(),
                 'vk_user_id' => $vkUser->vk_user_id,
             ]);

@@ -65,6 +65,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
                 'agent_id' => $this->agentId,
             ]);
             Log::channel('vk-sync')->error($e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $this->agentId,
                 'context' => 'friends.getRequests',
             ]);

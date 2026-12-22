@@ -91,9 +91,11 @@ class CreateVkLikeJob implements ShouldQueue
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel('job')->warning('Ошибка лайка поста по офферу', ['task_id' => $this->taskId]);
+            Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
+                'exception' => $e,
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -105,9 +107,7 @@ class CreateVkLikeJob implements ShouldQueue
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
-                'trace' => $e->getTraceAsString(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
+                'exception' => $e,
             ]);
             Log::channel('job')->warning('Ошибка лайка поста по офферу', ['task_id' => $this->taskId]);
         }

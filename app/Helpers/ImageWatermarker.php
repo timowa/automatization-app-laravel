@@ -39,7 +39,7 @@ class ImageWatermarker
 
             return $imagePath;
         } catch (\Throwable $e) {
-            Log::channel($logChannel)->error('Ошибка нанесения водяного знака: ' . $e->getMessage());
+            Log::channel($logChannel)->error('Ошибка нанесения водяного знака: ' . $e->getMessage(), ['exception' => $e]);
 
             return $imagePath;
         }

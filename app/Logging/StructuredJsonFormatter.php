@@ -166,6 +166,7 @@ final class StructuredJsonFormatter extends JsonFormatter
         }
 
         $payload['exception_class'] = $exception::class;
+        $payload['exception_code'] = $exception->getCode();
         $payload['exception_message'] = $this->redactor->redactString(
             $exception instanceof QueryException ? $payload['message'] : $exception->getMessage(),
         );

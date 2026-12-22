@@ -27,7 +27,7 @@ class RecoverOfferPostingCommand extends Command
                 $planner->execute(new OfferCreatedEvent($offer->posting_previous_offer_id, $offer->id));
             } catch (Throwable $e) {
                 Log::channel('job')->warning('Обработка оффера отложена', ['offer_id' => $offer->id]);
-                Log::channel('posting')->error('Обработка оффера отложена', ['offer_id' => $offer->id, 'error_type' => $e::class]);
+                Log::channel('posting')->error('Обработка оффера отложена', ['offer_id' => $offer->id, 'error_type' => $e::class, 'exception' => $e]);
             }
         });
         Publication::where('state', 'tasks')

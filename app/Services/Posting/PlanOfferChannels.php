@@ -57,7 +57,7 @@ final class PlanOfferChannels
                 } catch (Throwable $e) {
                     $publication->refresh()->update(['state' => 'planning_failed', 'reason' => 'Не удалось подготовить публикацию']);
                     Log::channel('job')->warning('Ошибка подготовки публикации', ['publication_id' => $publication->id]);
-                    Log::channel(config("posting.channels.{$publication->channel}.log_channel", 'posting'))->error('Ошибка подготовки публикации', ['publication_id' => $publication->id, 'error_type' => $e::class]);
+                    Log::channel(config("posting.channels.{$publication->channel}.log_channel", 'posting'))->error('Ошибка подготовки публикации', ['publication_id' => $publication->id, 'error_type' => $e::class, 'exception' => $e]);
                 }
             }
 

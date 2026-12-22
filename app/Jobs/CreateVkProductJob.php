@@ -207,7 +207,9 @@ class CreateVkProductJob implements ShouldQueue
                     $failureMessages[] = $th->getMessage();
                     Log::channel($task->type->logChannel())->error('Ошибка создания товаров в группе '.$groupId, [
                         'offer_id' => $offer->id,
-                        'error' => $th->getMessage(),
+                        'exception' => $th,
+                        'task_id' => $this->taskId,
+                        'group_id' => $groupId,
                     ]);
                 }
             }
@@ -236,6 +238,7 @@ class CreateVkProductJob implements ShouldQueue
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->warning($e->getMessage(), [
+                'exception' => $e,
                 'task_id' => $this->taskId,
             ]);
             Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
@@ -246,6 +249,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
+                'exception' => $e,
                 'task_id' => $this->taskId,
                 'error_code' => $e->getErrorCode(),
                 'error_message' => $e->getErrorMessage() ?? '',
@@ -261,9 +265,7 @@ class CreateVkProductJob implements ShouldQueue
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
-                'trace' => $e->getTraceAsString(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
+                'exception' => $e,
             ]);
             Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         }

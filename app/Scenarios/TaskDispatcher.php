@@ -38,6 +38,7 @@ class TaskDispatcher
                 Log::channel(PublicationTaskType::tryFrom($task->type)?->logChannel() ?? 'posting')->error('Не удалось поставить задачу в очередь', [
                     'task_id' => $task->id,
                     'error_type' => $e::class,
+                    'exception' => $e,
                 ]);
             }
         }

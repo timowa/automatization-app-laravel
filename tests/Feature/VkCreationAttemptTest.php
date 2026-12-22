@@ -118,7 +118,13 @@ it('logs the reason product creation failed to the VK product channel', function
     }
 
     Log::shouldReceive('channel')->once()->with('vk-products')->andReturnSelf();
-    Log::shouldReceive('warning')->once()->with($reason, ['task_id' => $task->id]);
+    Log::shouldReceive('warning')->once()->with($reason, Mockery::on(
+        static fn (array $context): bool => $context['task_id'] === $task->id
+            && ($hasToken
+                ? ($context['exception'] ?? null) instanceof App\Exceptions\NotFoundException
+                    && $context['exception']->getMessage() === $reason
+                : ! isset($context['exception'])),
+    ));
     Log::shouldReceive('channel')->once()->with('job')->andReturnSelf();
     Log::shouldReceive('warning')->once()->with(
         $hasToken ? 'Ошибка создания товаров по офферу' : 'Отправка задачи остановлена',

@@ -94,6 +94,7 @@ class BirthdayDiscountJob implements ShouldQueue
                 'friend_user_id' => $this->friendUserId,
             ]);
             Log::channel('vk-messages')->error($e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);

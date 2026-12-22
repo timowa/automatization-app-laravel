@@ -45,9 +45,7 @@ trait MarksPublicationTaskFailedOnJobFailure
         if ($e !== null) {
             Log::channel($task->type->logChannel())->error('Выполнение задачи прервано', [
                 'task_id' => $this->taskId,
-                'trace' => $e->getTraceAsString(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
+                'exception' => $e,
             ]);
         }
     }

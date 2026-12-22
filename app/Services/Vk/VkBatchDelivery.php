@@ -130,6 +130,7 @@ final class VkBatchDelivery
         Log::channel($this->task->type->logChannel())->error('ВКонтакте не подтвердил пакет действий', [
             'task_id' => $this->task->id, 'publication_id' => $this->task->publication_id,
             'error_type' => $error::class,
+            'exception' => $error,
         ]);
     }
 }

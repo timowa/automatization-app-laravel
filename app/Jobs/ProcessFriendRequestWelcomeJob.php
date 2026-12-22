@@ -226,6 +226,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             'friend_request_ids' => $ids,
         ]);
         Log::channel('vk-messages')->error($e->getMessage(), [
+            'exception' => $e,
             'agent_id' => $requests[0]->agent_id,
             'friend_request_ids' => $ids,
             'context' => 'friend_request_welcome',
@@ -394,6 +395,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 'user_id' => $request->user_id,
             ]);
             Log::channel('vk-messages')->error($e->getMessage(), [
+                'exception' => $e,
                 'friend_request_id' => $request->id,
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
@@ -416,6 +418,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             'user_id' => $request->user_id,
         ]);
         Log::channel('vk-messages')->error($e->getMessage(), [
+            'exception' => $e,
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,

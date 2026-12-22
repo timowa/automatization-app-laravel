@@ -146,6 +146,7 @@ final class SyncAgentVkFriendsAction
             return $this->vkApi->getFriendLists();
         } catch (Throwable $e) {
             Log::channel('vk-sync')->warning('Не удалось получить списки друзей VK: '.$e->getMessage(), [
+                'exception' => $e,
                 'agent_id' => $vkUser->getAgentId(),
             ]);
 

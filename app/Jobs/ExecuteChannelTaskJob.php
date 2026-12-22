@@ -99,7 +99,7 @@ class ExecuteChannelTaskJob implements ShouldQueue
                 'channel' => $publication->channel, 'scenario' => $publication->scenario->value,
                 'action_id' => $task->action_key, 'action_operation' => $task->operation,
                 'destination' => $task->destination, 'error_type' => $e::class,
-                'exception' => $publication->channel === 'ok' ? $error : null,
+                'exception' => $error,
             ];
             if ($error instanceof SdkException) {
                 $context['operation'] = $error->operation;

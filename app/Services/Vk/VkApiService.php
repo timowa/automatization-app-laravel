@@ -319,6 +319,7 @@ class VkApiService
             return (int) $saveResponse[0]['id'];
         } catch (\Throwable $th) {
             Log::channel('vk-images')->error('Ошибка при загрузке фотографии на сервер Вконтакте: '.$th->getMessage(), [
+                'exception' => $th,
                 'image_original_url' => $imageUrl,
                 'image_local_name' => $filename,
             ]);
@@ -1055,7 +1056,15 @@ VKSCRIPT;
             VKSCRIPT);
         $groups = $batch['response'];
         $items = $groups['items'] ?? null;
-        if ($batch['execute_errors'] !== [] || ! is_array($items) || ! array_is_list($items)
+        if ($batch['execute_errors'] !== []) {
+            $error = $batch['execute_errors'][0];
+            $message = $error['error_msg'] ?? null;
+            throw new VKClientException(
+                'groups.get: '.(is_string($message) ? $this->redactSecrets($message) : 'Ошибка без описания'),
+                (int) ($error['error_code'] ?? 0),
+            );
+        }
+        if (! is_array($items) || ! array_is_list($items)
             || ($groups['count'] ?? null) !== count($items)) {
             throw new VKClientException('ВКонтакте не вернул полный список групп.');
         }
@@ -1144,7 +1153,7 @@ VKSCRIPT;
                     throw $th;
                 }
 
-                Log::channel('vk-products')->error('Ошибка при получении изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
+                Log::channel('vk-products')->error('Ошибка при получении изображения: '.$th->getMessage(), ['exception' => $th]);
 
                 continue;
             }
@@ -1192,7 +1201,7 @@ VKSCRIPT;
             }
 
         } catch (\Throwable $th) {
-            Log::channel('vk-products')->error('Ошибка при загрузке изображения: '.$th->getMessage(), ['trace' => $th->getTraceAsString(), 'file' => $th->getFile(), 'line' => $th->getLine()]);
+            Log::channel('vk-products')->error('Ошибка при загрузке изображения: '.$th->getMessage(), ['exception' => $th]);
 
             if (VkApiErrorInspector::isFlood($th)) {
                 throw $th;
