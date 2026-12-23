@@ -6,7 +6,6 @@ namespace App\Services\Vk;
 
 use App\Exceptions\VkStoryNotSavedException;
 use App\Exceptions\VkStorySaveOutcomeUnknownException;
-use App\Exceptions\VkStoryUploadRetryableException;
 use App\Helpers\ImageWatermarker;
 use App\Helpers\VkApiErrorInspector;
 use App\Logging\SensitiveDataRedactor;
@@ -19,6 +18,7 @@ use Psr\Http\Message\ResponseInterface;
 use VK\Client\Enums\VKLanguage;
 use VK\Client\VKApiClient;
 use VK\Client\VKApiError;
+use VK\Enums\Stories\UploadLinkText;
 use VK\Exceptions\Api\ExceptionMapper;
 use VK\Exceptions\Api\VKApiAccessGroupsException;
 use VK\Exceptions\Api\VKApiWallAddPostException;
@@ -100,8 +100,17 @@ class VkApiService
         $stack = HandlerStack::create();
         $stack->push(Middleware::mapRequest(new VkRequestPacer));
         $stack->unshift(Middleware::mapResponse(
-            static fn (ResponseInterface $response): ResponseInterface => $guard->sanitize($response),
+            fn (ResponseInterface $response): ResponseInterface => $guard->sanitize($response, ! $this->imageRequestActive),
         ));
+
+        $stack->push(fn (callable $handler) => function ($request, array $options) use ($handler) {
+            if ($this->imageRequestActive) {
+                $options['timeout'] = 8;
+                $options['connect_timeout'] = 3;
+            }
+
+            return $handler($request, $options);
+        });
 
         $this->http = new Client([
             'base_uri' => 'https://api.vk.com/method',
@@ -251,140 +260,220 @@ class VkApiService
         return $result;
     }
 
-    /**
-     * Загружает изображение на сервер ВК для поста на стене.
-     *
-     * @return int|null media_id (id фото на сервере ВК) или null при ошибке
-     */
+    private array $imageContext = [];
+
+    private array $storyImageMetadata = [];
+
+    private array $storyUploadDetails = [];
+
+    public function storyUploadDiagnostics(): array
+    {
+        return $this->storyUploadDetails;
+    }
+
+    public function withImageContext(array $context, callable $operation): mixed
+    {
+        $previousContext = $this->imageContext;
+        $previousMetadata = $this->storyImageMetadata;
+        $this->imageContext = $context;
+        $this->storyImageMetadata = [];
+        $this->storyUploadDetails = [];
+
+        try {
+            return $operation();
+        } finally {
+            $this->imageContext = $previousContext;
+            $this->storyImageMetadata = $previousMetadata;
+        }
+    }
+
     public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = ''): ?int
     {
-        $filename = null;
-        $imageWatermarker = new ImageWatermarker;
+        $files = [];
+        $channel = 'vk-images';
+
         try {
-            $filename = downloadFile($imageUrl, storage_path('app/tmp'));
-            $imageInfo = @getimagesize($filename);
-            Log::channel('vk-images')->info('Файл изображения скачан через CURL', ['file_name' => $filename, 'image_info' => $imageInfo]);
-            $filename = $imageWatermarker->apply($filename);
+            $directory = storage_path('app/tmp');
+            \Illuminate\Support\Facades\File::ensureDirectoryExists($directory);
+            $files[] = $source = downloadFileOnce($imageUrl, $directory, 15);
+            $files[] = $path = app(ImageWatermarker::class)->apply($source);
+            $uploader = app(VkMultipartImageUpload::class);
+            $metadata = $uploader->inspect($path);
+            $recoded = false;
 
-            $address = $this->client->photos()->getWallUploadServer($this->token);
-            Log::channel('vk-images')->info('Получен адрес для загрузки изображения', ['address' => $address]);
+            return app(VkImageAttempts::class)->run($channel, function (int $attempt, array &$details) use (
+                $uploader, $ownerId, $caption, &$files, &$path, &$metadata, &$recoded
+            ): int {
+                $details = $metadata + ['recoded' => $recoded, 'stage' => 'upload_address'];
+                $address = $this->imageRequest(fn () => $this->client->photos()->getWallUploadServer($this->token));
+                $details['stage'] = 'upload';
+                [$photo, $http] = $this->imageRequest(fn () => $uploader->send($address['upload_url'] ?? null, $path, $metadata));
+                $details += $http;
+                $value = $photo['photo'] ?? null;
+                $decodedPhoto = is_string($value) ? json_decode($value) : null;
 
-            $photo = $this->client->getRequest()->upload($address['upload_url'], 'photo', $filename);
-            Log::channel('vk-images')->info('Ответ вк по загрузке изображения', ['response' => $photo, 'params' => [
-                'upload_url' => $address['upload_url'],
-                'parameter_name' => 'photo',
-                'path' => $filename,
-            ]]);
+                if ($value === null || (is_string($value) && trim($value) === '') || $decodedPhoto === [] || $value === []) {
+                    if (! $recoded && $attempt < VkImageAttempts::LIMIT) {
+                        $temporary = tempnam(dirname($path), 'vk-jpeg-');
+                        if ($temporary === false) {
+                            throw new VkImageUploadFailure('Не удалось создать запасной JPEG', false);
+                        }
+                        $files[] = $temporary;
+                        $bytes = @file_get_contents($path);
+                        $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+                        if ($image === false || ! @imagejpeg($image, $temporary, 90)) {
+                            throw new VkImageUploadFailure('Не удалось перекодировать запасной JPEG', false);
+                        }
+                        $path = $temporary;
+                        $metadata = $uploader->inspect($path);
+                        $recoded = true;
+                    }
 
-            if (empty($photo['photo'])) {
-                Log::channel('vk-images')->warning('Не удалось загрузить файл скачанный через CURL. Пробуем сохранить через GD');
+                    throw new VkImageUploadFailure('ВКонтакте вернул пустое поле photo');
+                }
 
-                $filename = downloadFileGD($imageUrl, storage_path('app/tmp'));
-                $imageInfo = @getimagesize($filename);
-                Log::channel('vk-images')->info('Файл изображения скачан через CURL и сохранен через GD', ['file_name' => $filename, 'image_info' => $imageInfo]);
-                $filename = $imageWatermarker->apply($filename);
+                if (! is_array($decodedPhoto)
+                    || ! filter_var($photo['server'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                    || ! is_string($photo['hash'] ?? null) || trim($photo['hash']) === '') {
+                    throw new VkImageUploadFailure('ВКонтакте вернул неполные данные фотографии');
+                }
 
-                $address = $this->client->photos()->getWallUploadServer($this->token);
-                Log::channel('vk-images')->info('Получен адрес для загрузки изображения', ['address' => $address]);
+                unset($details['http_status'], $details['redirect']);
+                $details['stage'] = 'save';
 
-                $photo = $this->client->getRequest()->upload($address['upload_url'], 'photo', $filename);
-                Log::channel('vk-images')->info('Ответ вк по загрузке изображения', ['response' => $photo, 'params' => [
-                    'upload_url' => $address['upload_url'],
-                    'parameter_name' => 'photo',
-                    'path' => $filename,
-                ]]);
+                return $this->saveImage(function () use ($photo, $ownerId, $caption): int {
+                    $saved = $this->client->photos()->saveWallPhoto($this->token, [
+                        'server' => $photo['server'],
+                        'photo' => $photo['photo'],
+                        'hash' => $photo['hash'],
+                        'user_id' => $ownerId,
+                        'caption' => $caption,
+                    ]);
+                    $id = filter_var($saved[0]['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                    if ($id === false) {
+                        throw new VkImageSaveUncertain('ВКонтакте не подтвердил сохранение фотографии');
+                    }
 
+                    return $id;
+                });
+            }, $this->imageLogContext());
+        } catch (VKApiException $e) {
+            if (in_array($e->getErrorCode(), [1, 6], true)) {
+                return null;
             }
 
-            if (empty($photo['photo'])) {
-                throw new \RuntimeException('Не удалось загрузить изображение скачанное через CURL и GD');
+            throw $e;
+        } catch (VkImageSaveUncertain $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            if (VkApiErrorInspector::isFlood($e)) {
+                throw $e;
             }
 
-            $saveResponse = $this->client->photos()->saveWallPhoto($this->token, [
-                'server' => $photo['server'],
-                'photo' => $photo['photo'],
-                'hash' => $photo['hash'],
-                'user_id' => $ownerId,
-                'caption' => $caption,
-            ]);
-
-            Log::channel('vk-images')->info('Ответ вк по сохранению изображения', ['response' => $saveResponse, 'params' => [
-                'server' => $photo['server'],
-                'photo' => $photo['photo'],
-                'hash' => $photo['hash'],
-                'user_id' => $ownerId,
-                'caption' => $caption,
-            ]]);
-
-            return (int) $saveResponse[0]['id'];
-        } catch (\Throwable $th) {
-            Log::channel('vk-images')->error('Ошибка при загрузке фотографии на сервер Вконтакте: '.$th->getMessage(), [
-                'exception' => $th,
-                'image_original_url' => $imageUrl,
-                'image_local_name' => $filename,
-            ]);
-
-            if (VkApiErrorInspector::isFlood($th)) {
-                throw $th;
-            }
+            Log::channel($channel)->warning('Не удалось загрузить фотографию ВКонтакте', [
+                'failure' => $e::class,
+            ] + $this->imageLogContext());
 
             return null;
         } finally {
-            if ($filename !== null && is_file($filename)) {
-                @unlink($filename);
+            foreach (array_unique($files) as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
             }
         }
     }
 
     public function storiesPost(string $postId, string $imagePath, ?callable $beforeSave = null): array
     {
+        $this->storyUploadDetails = ['stage' => 'prepare'];
+        $uploader = app(VkMultipartImageUpload::class);
+        $metadata = $this->imageContext === []
+            ? $uploader->inspect($imagePath)
+            : ($this->storyImageMetadata[$imagePath] ??= $uploader->inspect($imagePath));
+        $this->storyUploadDetails = $metadata + ['stage' => 'upload_address'];
+        $details = &$this->storyUploadDetails;
+
         try {
-            $address = $this->client->stories()->getPhotoUploadServer($this->token, [
+            $address = $this->imageRequest(fn () => $this->client->stories()->getPhotoUploadServer($this->token, [
                 'add_to_news' => 1,
                 'link_url' => 'https://vk.com/wall'.$postId,
-                'link_text' => 'Смотреть',
-            ]);
+                'link_text' => UploadLinkText::WATCH,
+            ]));
 
-            $upload = $this->client->getRequest()->upload($address['upload_url'], 'photo', $imagePath);
-        } catch (\Throwable $e) {
-            throw VkStoryUploadRetryableException::fromUploadFailure($e) ?? $e;
+            $details['stage'] = 'upload';
+            [$upload, $http] = $this->imageRequest(fn () => $uploader->send($address['upload_url'] ?? null, $imagePath, $metadata));
+            $details += $http;
+            if (! is_string($upload['upload_result'] ?? null) || trim($upload['upload_result']) === '') {
+                throw new VkImageUploadFailure('ВКонтакте вернул неполный ответ загрузки истории');
+            }
+
+            unset($details['http_status'], $details['redirect']);
+            $details['stage'] = 'save';
+
+            return $this->saveImage(function () use ($upload): array {
+                $saved = $this->client->stories()->save($this->token, ['upload_results' => [$upload['upload_result']]]);
+                if (! is_array($saved) || ! self::isStorySaveSuccessful($saved)) {
+                    if (in_array($saved['count'] ?? null, [0, '0'], true)) {
+                        throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0)');
+                    }
+
+                    throw new VkStorySaveOutcomeUnknownException('ВКонтакте не подтвердил сохранение истории.');
+                }
+
+                return $saved;
+            }, $beforeSave, story: true);
+        } catch (VkImageUploadFailure $e) {
+            throw new VkImageUploadFailure($e->getMessage(), $e->retryable, $e->diagnostics + $details);
         }
+    }
 
-        $uploadResult = is_array($upload) ? ($upload['upload_result'] ?? null) : null;
-        if (! is_string($uploadResult) || $uploadResult === '') {
-            throw new VkStoryNotSavedException('ВКонтакте не вернул результат загрузки фото истории.');
-        }
+    private function imageLogContext(): array
+    {
+        return array_intersect_key($this->imageContext, array_flip(['task_id', 'offer_code', 'image_id', 'loop_story_id', 'reused_banner']));
+    }
 
-        if ($beforeSave !== null) {
-            $beforeSave();
-        }
+    private bool $imageRequestActive = false;
 
+    private function imageRequest(callable $request): mixed
+    {
+        $this->imageRequestActive = true;
         try {
-            $saved = $this->client->stories()->save($this->token, [
-                'upload_results' => $uploadResult,
-            ]);
-        } catch (\Throwable $e) {
-            if ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true)) {
-                throw $e;
+            return $request();
+        } finally {
+            $this->imageRequestActive = false;
+        }
+    }
+
+    private function saveImage(callable $save, ?callable $beforeSave = null, bool $story = false): mixed
+    {
+        return $this->imageRequest(function () use ($save, $beforeSave, $story): mixed {
+            if ($beforeSave !== null) {
+                $beforeSave();
             }
 
-            throw new VkStorySaveOutcomeUnknownException(
-                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
-                previous: $e,
-            );
-        }
+            ($this->imageContext['before_save'] ?? static fn () => null)();
+            try {
+                return $save();
+            } catch (\Throwable $e) {
+                if ($e::class === VkStoryNotSavedException::class
+                    || ($e instanceof VKApiException && ! in_array($e->getErrorCode(), [1, 10], true))) {
+                    ($this->imageContext['save_rejected'] ?? static fn () => null)();
+                    throw $e;
+                }
 
-        if (! is_array($saved) || ! self::isStorySaveSuccessful($saved)) {
-            if (($saved['count'] ?? null) === 0 || ($saved['count'] ?? null) === '0') {
-                throw new VkStoryNotSavedException('ВКонтакте не сохранил историю (count = 0).');
+                if ($story) {
+                    throw new VkStorySaveOutcomeUnknownException(
+                        'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
+                    );
+                }
+
+                throw new VkImageSaveUncertain(
+                    'Результат сохранения изображения ВКонтакте не подтверждён',
+                    VkImageAttempts::sdkHttpStatus($e),
+                );
             }
-
-            throw new VkStorySaveOutcomeUnknownException(
-                'ВКонтакте не подтвердил сохранение истории. Проверьте, опубликована ли она.',
-            );
-        }
-
-        return $saved;
+        });
     }
 
     /**
@@ -408,9 +497,9 @@ class VkApiService
      */
     public function wallPostExists(string $fullId): bool
     {
-        $response = $this->client->wall()->getById($this->token, [
+        $response = $this->imageRequest(fn () => $this->client->wall()->getById($this->token, [
             'posts' => $fullId,
-        ]);
+        ]));
 
         $posts = [];
         if (isset($response['items']) && is_array($response['items'])) {

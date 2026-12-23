@@ -38,6 +38,8 @@ use App\Services\Vk\VkApiService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
+use Illuminate\Support\Facades\Storage;
+use App\Services\Vk\VkImageAttempts;
 
 class VkJobsTest extends TestCase
 {
@@ -48,6 +50,9 @@ class VkJobsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        Storage::fake('vk-loop-stories');
+        $this->app->instance(VkImageAttempts::class, new VkImageAttempts(0));
         $this->vkApi = new FakeVkApiService;
         Queue::fake();
     }
@@ -1046,6 +1051,33 @@ class VkJobsTest extends TestCase
         $this->assertNotNull($task->error);
     }
 
+    public function test_upload_vk_images_job_continues_after_one_photo_exhausts_its_attempts(): void
+    {
+        $task = $this->createUploadImagesTask();
+        [$failed, $successful, $alreadySaved, $uncertain] = OfferImage::factory()->count(4)->sequence(
+            ['sort_order' => 0, 'media_id' => null],
+            ['sort_order' => 1, 'media_id' => null],
+            ['sort_order' => 2, 'media_id' => 10],
+            ['sort_order' => 3, 'media_id' => null, 'vk_save_pending' => true],
+        )->create(['offer_id' => $task->publication->offer_id])->all();
+        $api = \Mockery::mock(FakeVkApiService::class)->makePartial();
+        $api->shouldReceive('uploadWallPhoto')->times(3)->with($failed->original_url, \Mockery::type('int'), \Mockery::type('string'))->andReturnNull();
+        $api->shouldReceive('uploadWallPhoto')->once()->with($successful->original_url, \Mockery::type('int'), \Mockery::type('string'))->andReturn(11);
+
+        $job = new UploadVkImagesJob($task->id);
+        foreach (range(1, 3) as $delivery) {
+            $job->handle($api, ...$this->jobDependencies());
+            $job = Queue::pushed(UploadVkImagesJob::class)->last();
+        }
+
+        $this->assertSame(PublicationTaskStatus::FAILED, $task->fresh()->status);
+        $this->assertStringContainsString('загрузку 2 изображений', $task->fresh()->error);
+        $this->assertNull($failed->fresh()->media_id);
+        $this->assertSame(11, $successful->fresh()->media_id);
+        $this->assertSame(10, $alreadySaved->fresh()->media_id);
+        $this->assertTrue($uncertain->fresh()->vk_save_pending);
+    }
+
     public function test_upload_vk_images_job_fails_when_no_token(): void
     {
         $offer = Offer::factory()->create();
@@ -1091,7 +1123,7 @@ class VkJobsTest extends TestCase
         }
 
         $storyTask = $this->queuedStoryTask();
-        $this->vkApi->setFailNext('VKApiException', '', 1, 3);
+        $this->vkApi->setFailNext('VKApiException', '', 1, 5);
 
         $job = new CreateVkStoriesJob($storyTask->id);
         $job->handle($this->vkApi, ...$this->jobDependencies());
@@ -1104,7 +1136,7 @@ class VkJobsTest extends TestCase
             $this->vkApi->calls,
             fn (array $call): bool => $call['method'] === 'storiesPost',
         ));
-        $this->assertCount(3, $calls);
+        $this->assertCount(5, $calls);
     }
 
     public function test_create_vk_stories_job_retries_http_405_then_fails(): void
@@ -1115,7 +1147,7 @@ class VkJobsTest extends TestCase
         }
 
         $storyTask = $this->queuedStoryTask();
-        $this->vkApi->setFailNext('RuntimeException', 'Invalid http status: 405', 0, 3);
+        $this->vkApi->setFailNext('RuntimeException', 'Invalid http status: 405', 0, 5);
 
         $job = new CreateVkStoriesJob($storyTask->id);
         $job->handle($this->vkApi, ...$this->jobDependencies());

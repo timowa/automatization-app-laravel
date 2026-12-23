@@ -10,7 +10,9 @@ use App\Models\Agent;
 use App\Models\Offer;
 use App\Models\VkUser;
 use App\Services\Llm\WeeklySummaryLlmGenerator;
+use App\Helpers\VkApiErrorInspector;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkImageSaveUncertain;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -93,7 +95,15 @@ class PublishWeeklySummaryJob implements ShouldQueue
 
             $attachments = [];
             foreach ($imageUrls as $url) {
-                $mediaId = $vkApi->uploadWallPhoto($url, (int) $vkUser->vk_user_id);
+                try {
+                    $mediaId = $vkApi->uploadWallPhoto($url, (int) $vkUser->vk_user_id);
+                } catch (VkImageSaveUncertain|VKApiException $e) {
+                    if (VkApiErrorInspector::isFlood($e)) {
+                        throw $e;
+                    }
+
+                    continue;
+                }
                 if ($mediaId !== null) {
                     $attachments[] = 'photo' . (int) $vkUser->vk_user_id . '_' . $mediaId;
                 }

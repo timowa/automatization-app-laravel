@@ -16,6 +16,7 @@ use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkImageSaveUncertain;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Bus\Queueable;
@@ -37,7 +38,7 @@ class UploadVkImagesJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 180;
+    public int $timeout = 600;
 
     private const RETRY_DELAYS = [10, 60];
 
@@ -103,6 +104,7 @@ class UploadVkImagesJob implements ShouldQueue
             $pendingImages = OfferImage::where('offer_id', $offer->id)
                 ->when($this->batchIds ?? [], fn ($query, $ids) => $query->whereIn('id', $ids))
                 ->whereNull('media_id')
+                ->where('vk_save_pending', false)
                 ->orderBy('sort_order')
                 ->orderBy('id')
                 ->limit(self::BATCH_SIZE)
@@ -122,23 +124,29 @@ class UploadVkImagesJob implements ShouldQueue
 
             $failedImages = 0;
             foreach ($pendingImages as $image) {
-                $mediaId = $vkApi->uploadWallPhoto(
-                    $image->original_url,
-                    (int) $vkUser->vk_user_id,
-                    $imageCaption,
-                );
-
-                if ($mediaId === null || $mediaId <= 0) {
-                    $failedImages++;
+                try {
+                    $mediaId = $vkApi->withImageContext([
+                        'task_id' => $this->taskId,
+                        'offer_code' => $offer->code,
+                        'image_id' => $image->id,
+                        'before_save' => fn () => $image->update(['vk_save_pending' => true]),
+                        'save_rejected' => fn () => $image->update(['vk_save_pending' => false]),
+                    ], fn () => $vkApi->uploadWallPhoto(
+                        $image->original_url,
+                        (int) $vkUser->vk_user_id,
+                        $imageCaption,
+                    ));
+                } catch (VkImageSaveUncertain) {
                     continue;
                 }
 
-                $image->update(['media_id' => $mediaId]);
-                Log::channel('job')->info('Изображение загружено', [
-                    'offer' => $offer->code,
-                    'image_id' => $image->id,
-                    'media_id' => $mediaId,
-                ]);
+                if ($mediaId === null || $mediaId <= 0) {
+                    $failedImages++;
+
+                    continue;
+                }
+
+                $image->update(['media_id' => $mediaId, 'vk_save_pending' => false]);
             }
 
             if ($failedImages > 0 && isset(self::RETRY_DELAYS[$this->floodAttempt])) {
@@ -152,9 +160,12 @@ class UploadVkImagesJob implements ShouldQueue
             }
 
             if ($failedImages > 0) {
+                $remaining = OfferImage::where('offer_id', $offer->id)->whereNull('media_id');
+                $missing = (clone $remaining)->count();
+                $uncertain = $remaining->where('vk_save_pending', true)->count();
                 $task->update([
                     'status' => PublicationTaskStatus::FAILED,
-                    'error' => "Не удалось загрузить {$failedImages} изображений из {$pendingImages->count()}",
+                    'error' => "Не удалось подтвердить загрузку {$missing} изображений. Неопределённый результат сохранения: {$uncertain}.",
                 ]);
                 Log::channel('job')->warning('Ошибка загрузки изображений оффера', [
                     'task_id' => $this->taskId,
@@ -164,8 +175,15 @@ class UploadVkImagesJob implements ShouldQueue
                 return;
             }
 
-            if (OfferImage::where('offer_id', $offer->id)->whereNull('media_id')->exists()) {
+            if (OfferImage::where('offer_id', $offer->id)->whereNull('media_id')->where('vk_save_pending', false)->exists()) {
                 $this->scheduleRetry($task, 0, 0);
+
+                return;
+            }
+
+            $uncertain = OfferImage::where('offer_id', $offer->id)->whereNull('media_id')->where('vk_save_pending', true)->count();
+            if ($uncertain > 0) {
+                $attempt->fail("Не удалось подтвердить загрузку {$uncertain} изображений. Нужна проверка во ВКонтакте.");
 
                 return;
             }

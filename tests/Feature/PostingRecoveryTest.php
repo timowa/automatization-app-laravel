@@ -27,6 +27,7 @@ use Timowae\OkSdk\Exception\ApiException;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
+    \Illuminate\Support\Facades\Storage::fake('vk-loop-stories');
     Queue::fake();
     $this->offer = Offer::factory()->create();
     $this->vk = VkUser::factory()->create(['agent_id' => $this->offer->agent_id]);
@@ -154,7 +155,7 @@ it('keeps the previous story date until access returns and the next scheduled at
     expect($loop->refresh()->last_published_at->equalTo($last))->toBeTrue()
         ->and($loop->next_attempt_at->isTomorrow())->toBeTrue()->and($this->api->calls)->toBe([]);
     $this->travel(1)->day();
-    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->once()->andReturn(tempnam(sys_get_temp_dir(), 'p1-'));
+    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->once()->andReturn(\Tests\Fixtures\VkStoryImage::temporary());
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
     expect($loop->refresh()->last_published_at->equalTo(now()))->toBeTrue()

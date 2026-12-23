@@ -22,6 +22,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
+    \Illuminate\Support\Facades\Storage::fake('vk-loop-stories');
     Queue::fake();
     $offer = Offer::factory()->create();
     VkUser::factory()->create(['agent_id' => $offer->agent_id]);
@@ -184,7 +185,7 @@ it('stops automatic loop retries on lost save confirmation', function (): void {
     VkWallPost::factory()->forOffer($offer->id)->forTask($this->task->id)->create();
     $loop = App\Models\VkLoopStory::factory()->create(['offer_id' => $offer->id]);
     $this->mock(App\Services\Vk\Stories\VkStoriesGenerator::class)
-        ->shouldReceive('generate')->once()->andReturnUsing(fn () => tempnam(sys_get_temp_dir(), 'loop-'));
+        ->shouldReceive('generate')->once()->andReturnUsing(\Tests\Fixtures\VkStoryImage::temporary(...));
     $api = Mockery::mock(FakeVkApiService::class)->makePartial();
     $api->shouldReceive('storiesPost')->once()->andThrow(new App\Exceptions\VkStorySaveOutcomeUnknownException);
     $this->app->instance(VkApiService::class, $api);

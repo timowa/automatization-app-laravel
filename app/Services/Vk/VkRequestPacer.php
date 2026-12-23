@@ -17,6 +17,13 @@ final class VkRequestPacer
             return $request;
         }
 
+        $this->wait();
+
+        return $request;
+    }
+
+    public function wait(): void
+    {
         // Один интервал на все воркеры и планировщик, включая повторные обращения.
         Cache::lock('vk:api:pace', 3)->block(10, static function (): void {
             $next = (int) Cache::get('vk:api:next', 0);
@@ -26,7 +33,5 @@ final class VkRequestPacer
             }
             Cache::put('vk:api:next', (int) (microtime(true) * 1_000_000) + self::INTERVAL_MICROSECONDS, 3);
         });
-
-        return $request;
     }
 }

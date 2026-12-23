@@ -105,7 +105,7 @@ services:
       - --tries=3
       - --timeout=90
       - --max-time=3600
-    stop_grace_period: 200s
+    stop_grace_period: 620s
     volumes:
       - ./:/var/www/html
       - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
