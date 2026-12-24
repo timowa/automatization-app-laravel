@@ -39,6 +39,7 @@ class MiscController extends Controller
             'texts' => $texts->allBodiesByKey(),
             'comments' => $comments->allOrdered(),
             'placeholders' => StandardTextRenderer::placeholders(),
+            'commentPlaceholders' => StandardTextRenderer::placeholders(forComment: true),
             'keys' => [
                 'birthday_male' => StandardTextKey::BirthdayWishMale->value,
                 'birthday_female' => StandardTextKey::BirthdayWishFemale->value,

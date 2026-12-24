@@ -116,6 +116,15 @@ final class OfferParser
             }
         }
 
+        $videoUrls = $this->videoUrls($data);
+        $url = $data['url'] ?? null;
+        if ($payload === null && is_string($url) && $url !== '') {
+            $payload = ['url' => $url];
+            if ($videoUrls !== []) {
+                $payload['videos'] = $videoUrls;
+            }
+        }
+
         return new OfferData(
             isset($data['id']) ? (int) $data['id'] : null,
             (string) ($data['code'] ?? ''),
@@ -139,7 +148,7 @@ final class OfferParser
             $data['location'] ?? null,
             $skipReason,
             $payload,
-            $this->videoUrls($data),
+            $videoUrls,
         );
     }
 

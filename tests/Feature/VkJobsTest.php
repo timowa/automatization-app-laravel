@@ -27,6 +27,7 @@ use App\Models\Offer;
 use App\Models\OfferImage;
 use App\Models\Publication;
 use App\Models\PublicationTask;
+use App\Models\StandardComment;
 use App\Models\VkLoopStory;
 use App\Models\VkProduct;
 use App\Models\VkUser;
@@ -509,6 +510,11 @@ class VkJobsTest extends TestCase
     public function test_create_vk_comment_job_success(): void
     {
         $postTask = $this->createPostTask();
+        $url = 'https://kyzyl.brokerplus.ru/prodazha-kvartir/53226';
+        $postTask->publication->offer->update(['payload' => ['url' => $url]]);
+        StandardComment::query()->delete();
+        StandardComment::query()->create(['body' => 'Подробнее: {{site_url}}']);
+
         $post = VkWallPost::factory()->forOffer($postTask->publication->offer_id)->forTask($postTask->id)->create();
         $postTask->update(['external_id' => (string) $post->id, 'status' => PublicationTaskStatus::SUCCESS]);
 
@@ -521,7 +527,13 @@ class VkJobsTest extends TestCase
 
         $job = new CreateVkCommentJob($commentTask->id);
 
-        $job->handle($this->vkApi, ...$this->commentJobDependencies());
+        $vkApi = $this->partialMock(FakeVkApiService::class);
+        $vkApi->shouldReceive('createComment')
+            ->once()
+            ->with((int) $post->owner_id, (int) $post->post_id, 'Подробнее: '.$url)
+            ->andReturn(['comment_id' => 123]);
+
+        $job->handle($vkApi, ...$this->commentJobDependencies());
 
         $commentTask = $commentTask->fresh();
         $this->assertSame(PublicationTaskStatus::SUCCESS, $commentTask->status);

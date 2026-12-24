@@ -55,6 +55,8 @@ class MiscStandardTextsTest extends TestCase
         $response->assertSee('Скидка на ДР', false);
         $response->assertSee('Автоприветствие', false);
         $response->assertSee('Комментарии', false);
+        $response->assertSee('Ссылка на сайт', false);
+        $response->assertSee('data-placeholder="{{site_url}}"', false);
         $response->assertSee('Имя агента', false);
         $response->assertSee('Прочее', false);
     }
