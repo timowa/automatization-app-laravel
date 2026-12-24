@@ -12,6 +12,7 @@ use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Agent;
 use App\Models\OfferImage;
+use App\Services\Media\PostPhotoSelector;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
@@ -96,12 +97,13 @@ class CreateVkPostJob implements ShouldQueue
             $template = $templateResolver->resolve($task->publication->scenario);
             $message = (new VkPostGenerator)->generate($context, $template);
 
-            $attachments = $offer->images
-                ->whereNotNull('media_id')
-                ->map(fn (OfferImage $img) => 'photo'.(int) $vkUser->vk_user_id.'_'.$img->media_id)
-                ->values()
-                ->take(10)
-                ->toArray();
+            $images = $offer->images()->orderBy('id')->get();
+            $ownerId = (int) $vkUser->vk_user_id;
+            $selected = app(PostPhotoSelector::class)->select($images, 10, $ownerId);
+            if ($selected === [] && $images->isNotEmpty()) {
+                throw new NotFoundException('Нет загруженных фотографий для текущего аккаунта');
+            }
+            $attachments = array_map(fn (OfferImage $image) => "photo{$ownerId}_{$image->media_id}", $selected);
 
             $postId = $attempt->create('post', function () use ($vkApi, $vkUser, $message, $attachments): ?int {
                 $result = $vkApi->wallPost((int) $vkUser->vk_user_id, $message, $attachments);

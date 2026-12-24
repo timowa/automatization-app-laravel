@@ -472,6 +472,7 @@ class WebhookScenarioTest extends TestCase
         ]);
         $url = 'https://kyzyl.brokerplus.ru/images/kyzyl/offer/53226/dfe758a04f96e498c650e184f376ebf0.jpg';
         OfferImage::factory()->for($prevOffer)->withMediaId(123456)->create([
+            'vk_owner_id' => $agent->vkUser->vk_user_id,
             'original_url' => $url,
             'sort_order' => 0,
         ]);

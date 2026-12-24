@@ -27,7 +27,7 @@ class ReceiveOfferWebhookAction
     public function execute(array $data): void
     {
         $dataOffers = $data['offers'];
-        Log::channel('job')->info('new Offer Request', ['count' => count($dataOffers), 'offers' => $dataOffers]);
+        Log::channel('job')->info('new Offer Request', ['count' => count($dataOffers)]);
 
         foreach ($dataOffers as $v) {
             try {
@@ -36,7 +36,7 @@ class ReceiveOfferWebhookAction
                 Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
                 Log::channel('posting')->error('Ошибка обработки объекта', [
                     'code' => $v['code'] ?? null,
-                    'exception' => $e,
+                    'error_type' => $e::class,
                 ]);
                 $this->persistSkippedOffer($this->offerParser->buildSkippedOfferData($v, $e->getMessage()));
                 continue;
@@ -44,7 +44,7 @@ class ReceiveOfferWebhookAction
                 Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
                 Log::channel('posting')->error('Ошибка обработки объекта', [
                     'code' => $v['code'] ?? null,
-                    'exception' => $th,
+                    'error_type' => $th::class,
                 ]);
                 $this->persistSkippedOffer(
                     $this->offerParser->buildSkippedOfferData($v, 'Ошибка обработки оффера')
@@ -69,7 +69,6 @@ class ReceiveOfferWebhookAction
                 Log::channel('posting')->error('Не удалось поставить обработку оффера в очередь', [
                     'offer_id' => $offer->id,
                     'error_type' => $e::class,
-                    'exception' => $e,
                 ]);
             }
         }
@@ -110,7 +109,6 @@ class ReceiveOfferWebhookAction
         Log::channel('job')->info('Offer saved without tasks', [
             'code' => $offerData->code,
             'id' => $offer->id,
-            'skip_reason' => $offer->skip_reason,
         ]);
 
         return $offer;
@@ -137,23 +135,41 @@ class ReceiveOfferWebhookAction
             $offer->posting_previous_offer_id = $previousId;
             $offer->save();
 
-            $existingMediaIds = $offerData->imageUrls !== [] && $offer->agent_id !== null
+            if ($postingPending && $offerData->videoSources !== []) {
+                $offer->payload = array_merge($offer->payload ?? [], ['video_sources' => $offerData->videoSources]);
+                $offer->save();
+            }
+
+            $ownerId = $offer->agent_id !== null ? $offer->agent?->vkUser?->vk_user_id : null;
+            $existingMediaIds = $offerData->imageUrls !== [] && $ownerId > 0
                 ? OfferImage::whereIn('original_url', $offerData->imageUrls)
                     ->whereRelation('offer', function ($q) use ($offer): void {
                         $q->where('code', $offer->code)
                             ->where('agent_id', $offer->agent_id);
                     })
-                    ->whereNotNull('media_id')
+                    ->where('vk_owner_id', $ownerId)
+                    ->where('media_id', '>', 0)
                     ->get()
                     ->keyBy('original_url')
                 : collect();
 
-            foreach ($offerData->imageUrls as $index => $url) {
+            $photos = $offerData->photos;
+            if ($photos === []) {
+                foreach ($offerData->imageUrls as $index => $url) {
+                    $photos[] = ['url' => $url, 'type' => null, 'sort_order' => $index];
+                }
+            }
+
+            foreach ($photos as $photo) {
+                $url = $photo['url'];
+                $existing = $existingMediaIds->get($url);
                 OfferImage::create([
                     'offer_id' => $offer->id,
                     'original_url' => $url,
-                    'media_id' => $existingMediaIds->get($url)?->media_id,
-                    'sort_order' => $index,
+                    'media_id' => $existing?->media_id,
+                    'vk_owner_id' => $existing?->vk_owner_id,
+                    'type' => $photo['type'],
+                    'sort_order' => $photo['sort_order'],
                 ]);
             }
 

@@ -19,5 +19,6 @@
     "vk-products": "vk/products",
     "vk-reposts": "vk/reposts",
     "vk-stories": "vk/stories",
-    "vk-sync": "vk/sync"
+    "vk-sync": "vk/sync",
+    "vk-videos": "vk/videos"
 }

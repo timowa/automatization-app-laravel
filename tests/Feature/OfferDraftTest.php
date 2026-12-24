@@ -113,3 +113,49 @@ it('does not delay a withdrawal without media after a real publication', functio
     expect($offer->is_draft)->toBeFalse()->and($offer->posting_previous_offer_id)->toBe(Offer::min('id'));
     Event::assertDispatched(OfferCreatedEvent::class, fn ($event) => $event->newOfferId === $offer->id);
 });
+
+it('keeps a late video in the duplicate snapshot without making another plan', function (): void {
+    $photo = $this->item + ['photos' => [['url' => 'https://example.test/1.jpg', 'type' => 'Интерьер']]];
+    $video = $photo + ['photoReelDownloadUrl' => 'https://example.test/clip.mp4'];
+    $this->postJson('/offer', ['offers' => [$photo, $video]])->assertOk();
+
+    [$accepted, $duplicate] = Offer::orderBy('id')->get()->all();
+    expect($accepted->images->sole()->type)->toBe('Интерьер')
+        ->and($duplicate->skip_reason)->toBe(ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
+        ->and($duplicate->payload)->not->toHaveKey('video_sources');
+    $this->assertDatabaseCount('publications', 1);
+});
+
+it('preserves one flat video URL and the six separate source occurrences', function (): void {
+    $url = 'https://example.test/clip.mp4?signature=test';
+    $sources = array_fill_keys([
+        'clipDownloadUrl', 'horizontalVideoDownloadUrl', 'originalReelDownloadUrl',
+        'originalOverviewDownloadUrl', 'photoReelDownloadUrl',
+    ], $url);
+    $sources['panoramaReels'] = [['title' => 'Обзор', 'downloadUrl' => $url]];
+
+    $this->postJson('/offer', ['offers' => [$this->item + $sources]])->assertOk();
+
+    $payload = Offer::sole()->payload;
+    expect($payload['videos'])->toBe([$url])
+        ->and(array_column($payload['video_sources'], 'field'))->toBe(array_keys($sources))
+        ->and($payload['video_sources'][5])->toBe([
+            'url' => $url, 'field' => 'panoramaReels', 'index' => 0, 'key' => 'downloadUrl', 'title' => 'Обзор',
+        ]);
+});
+
+it('does not reuse a photo from a replaced VK account or an unconfirmed owner', function (?int $ownerId): void {
+    $agent = Agent::where('phone', ltrim($this->item['agent']['phone'], '+'))->firstOrFail();
+    $agent->vkUser->update(['vk_user_id' => 53002]);
+    $url = 'https://example.test/1.jpg';
+    $request = $this->item + ['photos' => [['url' => $url]]];
+    $this->postJson('/offer', ['offers' => [$request]])->assertOk();
+    Offer::sole()->images->sole()->update(['media_id' => 123, 'vk_owner_id' => $ownerId]);
+
+    $agent->vkUser->update(['vk_user_id' => 53003]);
+    $request['price'] -= 20000;
+    $this->postJson('/offer', ['offers' => [$request]])->assertOk();
+
+    $photo = Offer::latest('id')->firstOrFail()->images->sole();
+    expect($photo->media_id)->toBeNull()->and($photo->vk_owner_id)->toBeNull();
+})->with([[53002], [null]]);

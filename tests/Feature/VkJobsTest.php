@@ -1012,7 +1012,7 @@ class VkJobsTest extends TestCase
         OfferImage::factory()->count(2)->sequence(
             ['sort_order' => 0, 'media_id' => 100],
             ['sort_order' => 1, 'media_id' => 101],
-        )->create(['offer_id' => $offer->id]);
+        )->create(['offer_id' => $offer->id, 'vk_owner_id' => $offer->agent->vkUser->vk_user_id]);
 
         $job = new UploadVkImagesJob($task->id);
         $job->handle($this->vkApi, ...$this->jobDependencies());

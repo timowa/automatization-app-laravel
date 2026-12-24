@@ -213,3 +213,27 @@ it('does not retry a story when the previous worker stopped during save', functi
         ->and($task->error)->toBe(VkCreationAttempt::UNCERTAIN)
         ->and($this->api->calls)->toBe([]);
 });
+
+it('continues past an exhausted early photo and releases the post once', function (): void {
+    $this->task->update(['type' => PublicationTaskType::VK_UPLOAD_IMAGES]);
+    $post = PublicationTask::factory()->for($this->task->publication)->ofType(PublicationTaskType::VK_POST)
+        ->dependsOn($this->task)->withStatus(PublicationTaskStatus::WAITING)->create();
+    $offer = $this->task->publication->offer;
+    App\Models\OfferImage::factory()->count(4)->create(['offer_id' => $offer->id]);
+    $api = Mockery::mock(FakeVkApiService::class)->makePartial();
+    $api->shouldReceive('uploadWallPhoto')->times(6)->andReturn(null, 2, 3, null, null, 4);
+    $this->app->instance(VkApiService::class, $api);
+
+    $job = new App\Jobs\UploadVkImagesJob($this->task->id);
+    for ($batch = 0; $batch < 4; $batch++) {
+        $this->app->call([$job, 'handle']);
+        $this->app->call([$job, 'handle']);
+        $job = Queue::pushed(App\Jobs\UploadVkImagesJob::class)->last();
+    }
+
+    expect($offer->images()->orderBy('id')->pluck('media_id')->all())->toBe([null, 2, 3, 4])
+        ->and($offer->images()->whereNull('media_id')->sole()->vk_failed_task_id)->toBe($this->task->id)
+        ->and($this->task->refresh()->status)->toBe(PublicationTaskStatus::SUCCESS)
+        ->and($post->refresh()->status)->toBe(PublicationTaskStatus::QUEUED);
+    Queue::assertPushed(CreateVkPostJob::class, 1);
+});

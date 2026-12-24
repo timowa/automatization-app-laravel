@@ -256,82 +256,61 @@ class VkApiService
      *
      * @return int|null media_id (id фото на сервере ВК) или null при ошибке
      */
-    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = ''): ?int
+    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = '', bool $strict = false): ?int
     {
-        $filename = null;
-        $imageWatermarker = new ImageWatermarker;
+        $files = [];
+        $localFailure = true;
+        $watermarker = new ImageWatermarker;
+
         try {
-            $filename = downloadFile($imageUrl, storage_path('app/tmp'));
-            $imageInfo = @getimagesize($filename);
-            Log::channel('vk-images')->info('Файл изображения скачан через CURL', ['file_name' => $filename, 'image_info' => $imageInfo]);
-            $filename = $imageWatermarker->apply($filename);
+            $files[] = $source = downloadFile($imageUrl, storage_path('app/tmp'));
+            $files[] = $filename = $watermarker->apply($source);
 
+            $localFailure = false;
             $address = $this->client->photos()->getWallUploadServer($this->token);
-            Log::channel('vk-images')->info('Получен адрес для загрузки изображения', ['address' => $address]);
-
             $photo = $this->client->getRequest()->upload($address['upload_url'], 'photo', $filename);
-            Log::channel('vk-images')->info('Ответ вк по загрузке изображения', ['response' => $photo, 'params' => [
-                'upload_url' => $address['upload_url'],
-                'parameter_name' => 'photo',
-                'path' => $filename,
-            ]]);
 
             if (empty($photo['photo'])) {
-                Log::channel('vk-images')->warning('Не удалось загрузить файл скачанный через CURL. Пробуем сохранить через GD');
-
-                $filename = downloadFileGD($imageUrl, storage_path('app/tmp'));
-                $imageInfo = @getimagesize($filename);
-                Log::channel('vk-images')->info('Файл изображения скачан через CURL и сохранен через GD', ['file_name' => $filename, 'image_info' => $imageInfo]);
-                $filename = $imageWatermarker->apply($filename);
-
+                $localFailure = true;
+                $files[] = $source = downloadFileGD($imageUrl, storage_path('app/tmp'));
+                $files[] = $filename = $watermarker->apply($source);
+                $localFailure = false;
                 $address = $this->client->photos()->getWallUploadServer($this->token);
-                Log::channel('vk-images')->info('Получен адрес для загрузки изображения', ['address' => $address]);
-
                 $photo = $this->client->getRequest()->upload($address['upload_url'], 'photo', $filename);
-                Log::channel('vk-images')->info('Ответ вк по загрузке изображения', ['response' => $photo, 'params' => [
-                    'upload_url' => $address['upload_url'],
-                    'parameter_name' => 'photo',
-                    'path' => $filename,
-                ]]);
-
             }
 
             if (empty($photo['photo'])) {
-                throw new \RuntimeException('Не удалось загрузить изображение скачанное через CURL и GD');
+                return null;
             }
 
-            $saveResponse = $this->client->photos()->saveWallPhoto($this->token, [
+            $saved = $this->client->photos()->saveWallPhoto($this->token, [
                 'server' => $photo['server'],
                 'photo' => $photo['photo'],
                 'hash' => $photo['hash'],
                 'user_id' => $ownerId,
                 'caption' => $caption,
             ]);
+            if ($strict && (int) ($saved[0]['owner_id'] ?? 0) !== $ownerId) {
+                throw new \RuntimeException('ВКонтакте не подтвердил владельца фотографии');
+            }
 
-            Log::channel('vk-images')->info('Ответ вк по сохранению изображения', ['response' => $saveResponse, 'params' => [
-                'server' => $photo['server'],
-                'photo' => $photo['photo'],
-                'hash' => $photo['hash'],
-                'user_id' => $ownerId,
-                'caption' => $caption,
-            ]]);
-
-            return (int) $saveResponse[0]['id'];
-        } catch (\Throwable $th) {
-            Log::channel('vk-images')->error('Ошибка при загрузке фотографии на сервер Вконтакте: '.$th->getMessage(), [
-                'exception' => $th,
-                'image_original_url' => $imageUrl,
-                'image_local_name' => $filename,
+            return (int) ($saved[0]['id'] ?? 0);
+        } catch (\Throwable $error) {
+            Log::channel('vk-images')->warning('Ошибка при загрузке фотографии', [
+                'owner_id' => $ownerId,
+                'error_type' => $error::class,
             ]);
 
-            if (VkApiErrorInspector::isFlood($th)) {
-                throw $th;
+            if (VkApiErrorInspector::isFlood($error) || ($strict && ! $localFailure)) {
+                throw $error;
             }
 
             return null;
         } finally {
-            if ($filename !== null && is_file($filename)) {
-                @unlink($filename);
+            foreach (array_unique($files) as $filename) {
+                if (is_file($filename)) {
+                    @unlink($filename);
+                }
             }
         }
     }

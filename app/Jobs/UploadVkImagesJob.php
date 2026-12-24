@@ -100,25 +100,24 @@ class UploadVkImagesJob implements ShouldQueue
             $context = (new VkPostContextFactory)->getContext($offer->id);
             $imageCaption = $context->getImageCaption();
 
-            $pendingImages = OfferImage::where('offer_id', $offer->id)
+            $ownerId = (int) $vkUser->vk_user_id;
+            $images = OfferImage::where('offer_id', $offer->id);
+            if ($this->sequence === null && $this->floodAttempt === 0) {
+                (clone $images)->where('vk_failed_task_id', $task->id)->update(['vk_failed_task_id' => null]);
+            }
+            (clone $images)->whereNotNull('media_id')
+                ->where(fn ($query) => $query->whereNull('vk_owner_id')->orWhere('vk_owner_id', '!=', $ownerId))
+                ->update(['media_id' => null, 'vk_owner_id' => null]);
+
+            $pending = (clone $images)->whereNull('media_id')->whereNull('vk_failed_task_id');
+            $pendingImages = (clone $pending)
                 ->when($this->batchIds ?? [], fn ($query, $ids) => $query->whereIn('id', $ids))
-                ->whereNull('media_id')
                 ->orderBy('sort_order')
                 ->orderBy('id')
                 ->limit(self::BATCH_SIZE)
                 ->get();
 
             $this->batchIds = $pendingImages->modelKeys();
-            if ($pendingImages->isEmpty() && ! OfferImage::where('offer_id', $offer->id)->whereNull('media_id')->exists()) {
-                $task->update(['status' => PublicationTaskStatus::SUCCESS]);
-                Log::channel('job')->info('Изображения оффера уже загружены', [
-                    'offer' => $offer->code,
-                ]);
-                $taskDependencyResolver->release($this->taskId);
-                $taskDispatcher->dispatch($task->publication_id);
-
-                return;
-            }
 
             $failedImages = 0;
             foreach ($pendingImages as $image) {
@@ -126,6 +125,7 @@ class UploadVkImagesJob implements ShouldQueue
                     $image->original_url,
                     (int) $vkUser->vk_user_id,
                     $imageCaption,
+                    strict: true,
                 );
 
                 if ($mediaId === null || $mediaId <= 0) {
@@ -133,7 +133,7 @@ class UploadVkImagesJob implements ShouldQueue
                     continue;
                 }
 
-                $image->update(['media_id' => $mediaId]);
+                $image->update(['media_id' => $mediaId, 'vk_owner_id' => $ownerId]);
                 Log::channel('job')->info('Изображение загружено', [
                     'offer' => $offer->code,
                     'image_id' => $image->id,
@@ -152,20 +152,21 @@ class UploadVkImagesJob implements ShouldQueue
             }
 
             if ($failedImages > 0) {
-                $task->update([
-                    'status' => PublicationTaskStatus::FAILED,
-                    'error' => "Не удалось загрузить {$failedImages} изображений из {$pendingImages->count()}",
-                ]);
-                Log::channel('job')->warning('Ошибка загрузки изображений оффера', [
-                    'task_id' => $this->taskId,
+                (clone $pending)->whereIn('id', $this->batchIds)->update(['vk_failed_task_id' => $task->id]);
+                Log::channel($task->type->logChannel())->warning('Часть фотографий недоступна', [
+                    'task_id' => $task->id,
                     'failed_count' => $failedImages,
                 ]);
+            }
+
+            if ($pending->exists()) {
+                $this->scheduleRetry($task, 0, 0);
 
                 return;
             }
 
-            if (OfferImage::where('offer_id', $offer->id)->whereNull('media_id')->exists()) {
-                $this->scheduleRetry($task, 0, 0);
+            if ((clone $images)->exists() && ! (clone $images)->where('media_id', '>', 0)->exists()) {
+                $attempt->fail('Не удалось загрузить ни одной фотографии');
 
                 return;
             }
@@ -178,34 +179,17 @@ class UploadVkImagesJob implements ShouldQueue
 
             $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
-        } catch (NotFoundException $e) {
-            $attempt->fail($e->getMessage());
-            Log::channel('job')->warning('Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
-            Log::channel($task->type->logChannel())->warning($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
-        } catch (VKApiException $e) {
-            if ($this->deferOnFlood($task, $e)) {
+        } catch (\Throwable $error) {
+            if ($this->deferOnFlood($task, $error)) {
                 return;
             }
 
-            $attempt->fail($e->getMessage());
-            Log::channel($task->type->logChannel())->error($e->getMessage(), [
-                'exception' => $e,
+            $message = $error instanceof NotFoundException ? $error->getMessage() : 'ВКонтакте не принял фотографии';
+            $attempt->fail($message);
+            Log::channel($task->type->logChannel())->error($message, [
                 'task_id' => $this->taskId,
-                'error_code' => $e->getErrorCode(),
-                'error_message' => $e->getErrorMessage() ?? '',
-                'description' => $e->getDescription(),
-                'vk_error' => $e->getError(),
-            ]);
-            Log::channel('job')->warning('Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
-        } catch (\Throwable $e) {
-            if ($this->deferOnFlood($task, $e)) {
-                return;
-            }
-
-            $attempt->fail($e->getMessage());
-            Log::channel($task->type->logChannel())->error($e->getMessage(), [
-                'task_id' => $this->taskId,
-                'exception' => $e,
+                'error_type' => $error::class,
+                'error_code' => $error instanceof VKApiException ? $error->getErrorCode() : null,
             ]);
             Log::channel('job')->warning('Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
         }

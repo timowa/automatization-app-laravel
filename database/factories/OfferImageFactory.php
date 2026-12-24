@@ -21,6 +21,8 @@ class OfferImageFactory extends Factory
             'offer_id' => Offer::factory(),
             'original_url' => fake()->unique()->imageUrl(),
             'media_id' => null,
+            'vk_owner_id' => null,
+            'type' => null,
             'sort_order' => 0,
         ];
     }

@@ -12,6 +12,7 @@ use App\Helpers\OfferChangesDetector;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Scenarios\ScenarioResolver;
+use App\Services\Vk\Video\PlanVkVideos;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -23,6 +24,7 @@ final class PlanOfferChannels
         private OfferChangesDetector $changes,
         private ScenarioResolver $vkScenarios,
         private CreatePublicationAction $publications,
+        private PlanVkVideos $videos,
     ) {}
 
     public function execute(OfferCreatedEvent $event): void
@@ -78,6 +80,9 @@ final class PlanOfferChannels
                     'state' => 'tasks',
                     'reason' => $reason,
                 ]);
+                if ($reason === null) {
+                    $this->videos->record($offer, $publication);
+                }
                 Log::channel('job')->info('Публикация и задачи созданы', ['offer_id' => $offer->id, 'scenario' => $scenario->type()->value]);
 
                 return;
