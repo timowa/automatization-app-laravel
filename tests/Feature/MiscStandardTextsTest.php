@@ -43,6 +43,22 @@ class MiscStandardTextsTest extends TestCase
         $this->assertGreaterThanOrEqual(30, StandardComment::query()->count());
     }
 
+    public function test_site_link_migration_updates_existing_comments_without_duplicates(): void
+    {
+        $notice = 'Кстати, видео по этому объекту можно посмотреть по ссылке: {{site_url}}';
+        $plain = StandardComment::query()->create(['body' => 'Узнайте подробности']);
+        $emoji = StandardComment::query()->create(['body' => 'Пишите мне 🏘️']);
+        $withNotice = StandardComment::query()->create(['body' => 'Пишите мне. '.$notice]);
+
+        $migration = require database_path('migrations/2026_12_24_000001_append_site_link_to_standard_comments.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame('Узнайте подробности. '.$notice, $plain->fresh()->body);
+        $this->assertSame('Пишите мне 🏘️ '.$notice, $emoji->fresh()->body);
+        $this->assertSame($withNotice->body, $withNotice->fresh()->body);
+    }
+
     public function test_misc_page_requires_admin_and_shows_tabs(): void
     {
         $this->withoutVite();
