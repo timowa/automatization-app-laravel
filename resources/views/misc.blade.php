@@ -57,7 +57,7 @@
             <div class="standard-text-field" data-comment-editor>
                 <label for="comment-body" class="block text-sm font-medium mb-2">Текст комментария</label>
                 <div class="flex flex-wrap gap-2 mb-2" data-placeholder-badges>
-                    @foreach ($placeholders as $placeholder)
+                    @foreach ($commentPlaceholders as $placeholder)
                         <button
                             type="button"
                             class="placeholder-badge px-2.5 py-1 text-xs font-medium rounded-full bg-white border border-gray-300 text-gray-700 hover:bg-gray-50"

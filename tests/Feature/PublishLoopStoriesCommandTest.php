@@ -12,11 +12,21 @@ use App\Services\Vk\VkApiService;
 use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use App\Services\Vk\VkImageAttempts;
 use Tests\TestCase;
 
 class PublishLoopStoriesCommandTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('vk-loop-stories');
+        $this->app->instance(VkImageAttempts::class, new VkImageAttempts(0));
+    }
 
     public function test_command_publishes_only_stale_active_loop_stories(): void
     {
@@ -160,7 +170,7 @@ class PublishLoopStoriesCommandTest extends TestCase
             'RuntimeException',
             'cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received',
             1,
-            3,
+            5,
         );
         $this->app->instance(VkApiService::class, $vkApi);
 
@@ -173,7 +183,7 @@ class PublishLoopStoriesCommandTest extends TestCase
             $vkApi->calls,
             fn (array $call): bool => $call['method'] === 'storiesPost',
         ));
-        $this->assertCount(3, $calls);
+        $this->assertCount(5, $calls);
     }
 
     public function test_command_stops_loop_when_photo_link_is_dead(): void

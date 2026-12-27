@@ -27,6 +27,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
+    \Illuminate\Support\Facades\Storage::fake('vk-loop-stories');
     $this->agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create();
     $this->active = Offer::factory()->for($this->agent)->create(['code' => 'archive-001']);
     $this->publication = Publication::factory()->forOffer($this->active)->withScenario(ScenarioType::SALE)->create();
@@ -107,7 +108,7 @@ it('does not start a new cycle if the object was archived during a story request
     $parent->update(['external_id' => $post->id]);
     $task = PublicationTask::factory()->for($this->publication)->ofType(PublicationTaskType::VK_LOOP_STORY)
         ->dependsOn($parent)->withStatus(PublicationTaskStatus::QUEUED)->create();
-    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->once()->andReturn(tempnam(sys_get_temp_dir(), 'archive-'));
+    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->once()->andReturn(\Tests\Fixtures\VkStoryImage::temporary());
     $api = Mockery::mock(FakeVkApiService::class)->makePartial();
     $api->shouldReceive('storiesPost')->once()->andReturnUsing(function ($id, $path, callable $beforeSave) use ($alreadySent): array {
         if ($alreadySent) {
@@ -127,7 +128,7 @@ it('does not start a new cycle if the object was archived during a story request
         expect($task->refresh()->status)->toBe(PublicationTaskStatus::SUCCESS);
     } else {
         expect($task->refresh()->error)->toContain('архив');
-        $this->assertDatabaseCount('vk_loop_stories', 0);
+        $this->assertDatabaseHas('vk_loop_stories', ['task_id' => $task->id, 'is_active' => false, 'last_published_at' => null]);
     }
 })->with([false, true]);
 
@@ -138,7 +139,7 @@ it('rechecks archive status between generating a banner and saving the recurring
         ->andReturnUsing(function (): string {
             Offer::factory()->create(['code' => $this->active->code, 'status' => OfferStatus::ARCHIVE->value]);
 
-            return tempnam(sys_get_temp_dir(), 'archive-');
+            return \Tests\Fixtures\VkStoryImage::temporary();
         });
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
     expect($loop->refresh()->is_active)->toBeFalse()->and($loop->last_published_at)->toBeNull();

@@ -104,6 +104,7 @@ class CreateVkStoriesJob implements ShouldQueue
                         $post->getFullId(),
                         $image,
                         $attempt->beginStory(...),
+                        ['task_id' => $task->id, 'offer_code' => $offer->code],
                     );
 
                     if (! VkApiService::isStorySaveSuccessful($res)) {

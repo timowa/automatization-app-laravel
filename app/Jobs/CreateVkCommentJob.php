@@ -92,9 +92,10 @@ class CreateVkCommentJob implements ShouldQueue
                 return;
             }
 
+            $siteUrl = $offer->payload['url'] ?? null;
             $message = StandardTextRenderer::render(
                 $template,
-                StandardTextRenderer::contextFrom($vkUser)
+                StandardTextRenderer::contextFrom($vkUser) + ['site_url' => is_string($siteUrl) ? $siteUrl : null]
             );
 
             $result = $vkApi->createComment((int) $post->owner_id, (int) $post->post_id, $message);

@@ -19,22 +19,22 @@ final class VkApiResponseGuard
         private readonly SensitiveDataRedactor $redactor,
     ) {}
 
-    public function sanitize(ResponseInterface $response): ResponseInterface
+    public function sanitize(ResponseInterface $response, bool $log = true): ResponseInterface
     {
         $body = (string) $response->getBody();
-        $normalized = $this->normalizeBody($body, $response->getStatusCode());
+        $normalized = $this->normalizeBody($body, $response->getStatusCode(), $log);
 
         return $response->withBody(Utils::streamFor($normalized));
     }
 
-    public function normalizeBody(string $body, int $status): string
+    public function normalizeBody(string $body, int $status, bool $log = true): string
     {
         $decoded = json_decode($body, true);
         if (is_array($decoded) && isset($decoded['error']) && is_array($decoded['error']) && $this->isCaptcha($decoded['error'])) {
-            return $this->normalizeCaptcha($decoded, $status);
+            return $this->normalizeCaptcha($decoded, $status, $log);
         }
 
-        if ($status !== 200) {
+        if ($log && $status !== 200) {
             $this->log('ВКонтакте вернул ответ не 200', [
                 'http_status' => $status,
                 'response' => $this->redactBody($body),
@@ -50,11 +50,13 @@ final class VkApiResponseGuard
             return $body;
         }
 
-        $this->log('ВКонтакте вернул ошибку без текста', [
-            'error_code' => $decoded['error']['error_code'] ?? null,
-            'http_status' => $status,
-            'response' => $this->redactPayload($decoded),
-        ]);
+        if ($log) {
+            $this->log('ВКонтакте вернул ошибку без текста', [
+                'error_code' => $decoded['error']['error_code'] ?? null,
+                'http_status' => $status,
+                'response' => $this->redactPayload($decoded),
+            ]);
+        }
 
         $decoded['error']['error_msg'] = '';
         $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE);
@@ -69,7 +71,7 @@ final class VkApiResponseGuard
      *
      * @param  array<string, mixed>  $decoded
      */
-    private function normalizeCaptcha(array $decoded, int $status): string
+    private function normalizeCaptcha(array $decoded, int $status, bool $log): string
     {
         $error = $decoded['error'] ?? null;
         if (! is_array($error)) {
@@ -83,14 +85,16 @@ final class VkApiResponseGuard
         }
         $decoded['error'] = $error;
 
-        $this->log('ВКонтакте запросил капчу', [
-            'error_code' => 14,
-            'http_status' => $status,
-            'method' => $this->requestMethod($error),
-            'captcha_sid' => $this->plainString($error['captcha_sid'] ?? null),
-            'captcha_img' => $this->redactOptionalString($error['captcha_img'] ?? null),
-            'redirect_uri' => $this->redirectLocation($error['redirect_uri'] ?? null),
-        ]);
+        if ($log) {
+            $this->log('ВКонтакте запросил капчу', [
+                'error_code' => 14,
+                'http_status' => $status,
+                'method' => $this->requestMethod($error),
+                'captcha_sid' => $this->plainString($error['captcha_sid'] ?? null),
+                'captcha_img' => $this->redactOptionalString($error['captcha_img'] ?? null),
+                'redirect_uri' => $this->redirectLocation($error['redirect_uri'] ?? null),
+            ]);
+        }
 
         $encoded = json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 

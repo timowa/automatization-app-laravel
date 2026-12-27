@@ -16,6 +16,7 @@ use App\Models\VkUser;
 use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkImageSaveUncertain;
 use App\Services\Vk\WallPost\VkPostContextFactory;
 use App\Services\Vk\VkCreationAttempt;
 use Illuminate\Bus\Queueable;
@@ -37,7 +38,7 @@ class UploadVkImagesJob implements ShouldQueue
 
     public int $tries = 1;
 
-    public int $timeout = 180;
+    public int $timeout = 600;
 
     private const RETRY_DELAYS = [10, 60];
 
@@ -109,7 +110,7 @@ class UploadVkImagesJob implements ShouldQueue
                 ->where(fn ($query) => $query->whereNull('vk_owner_id')->orWhere('vk_owner_id', '!=', $ownerId))
                 ->update(['media_id' => null, 'vk_owner_id' => null]);
 
-            $pending = (clone $images)->whereNull('media_id')->whereNull('vk_failed_task_id');
+            $pending = (clone $images)->whereNull('media_id')->whereNull('vk_failed_task_id')->where('vk_save_pending', false);
             $pendingImages = (clone $pending)
                 ->when($this->batchIds ?? [], fn ($query, $ids) => $query->whereIn('id', $ids))
                 ->orderBy('sort_order')
@@ -121,19 +122,30 @@ class UploadVkImagesJob implements ShouldQueue
 
             $failedImages = 0;
             foreach ($pendingImages as $image) {
-                $mediaId = $vkApi->uploadWallPhoto(
-                    $image->original_url,
-                    (int) $vkUser->vk_user_id,
-                    $imageCaption,
-                    strict: true,
-                );
-
-                if ($mediaId === null || $mediaId <= 0) {
-                    $failedImages++;
+                try {
+                    $mediaId = $vkApi->withImageContext([
+                        'task_id' => $this->taskId,
+                        'offer_code' => $offer->code,
+                        'image_id' => $image->id,
+                        'before_save' => fn () => $image->update(['vk_save_pending' => true]),
+                        'save_rejected' => fn () => $image->update(['vk_save_pending' => false]),
+                    ], fn () => $vkApi->uploadWallPhoto(
+                        $image->original_url,
+                        (int) $vkUser->vk_user_id,
+                        $imageCaption,
+                        strict: true,
+                    ));
+                } catch (VkImageSaveUncertain) {
                     continue;
                 }
 
-                $image->update(['media_id' => $mediaId, 'vk_owner_id' => $ownerId]);
+                if ($mediaId === null || $mediaId <= 0) {
+                    $failedImages++;
+
+                    continue;
+                }
+
+                $image->update(['media_id' => $mediaId, 'vk_owner_id' => $ownerId, 'vk_save_pending' => false]);
                 Log::channel('job')->info('Изображение загружено', [
                     'offer' => $offer->code,
                     'image_id' => $image->id,
@@ -161,6 +173,14 @@ class UploadVkImagesJob implements ShouldQueue
 
             if ($pending->exists()) {
                 $this->scheduleRetry($task, 0, 0);
+
+                return;
+            }
+
+            $missing = (clone $images)->whereNull('media_id');
+            $uncertain = (clone $missing)->where('vk_save_pending', true)->count();
+            if ($uncertain > 0) {
+                $attempt->fail("Не удалось подтвердить загрузку {$missing->count()} изображений. Неопределённый результат сохранения: {$uncertain}. Нужна проверка во ВКонтакте.");
 
                 return;
             }

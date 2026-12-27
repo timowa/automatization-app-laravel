@@ -132,6 +132,7 @@ class WebhookScenarioTest extends TestCase
 
         $response->assertOk();
         $offer = Offer::first();
+        $this->assertSame('https://kyzyl.brokerplus.ru/prodazha-kvartir/53226', $offer->payload['url']);
         $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
 
         $this->assertNotNull($publication);

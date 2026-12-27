@@ -14,7 +14,7 @@ final class StandardTextRenderer
     /**
      * @return list<array{key: string, label: string}>
      */
-    public static function placeholders(): array
+    public static function placeholders(bool $forComment = false): array
     {
         return [
             ['key' => 'agent_name', 'label' => 'Имя агента'],
@@ -22,6 +22,7 @@ final class StandardTextRenderer
             ['key' => 'brokerplus', 'label' => 'Название организации'],
             ['key' => 'friend_name', 'label' => 'Имя друга'],
             ['key' => 'friend_lastname', 'label' => 'Фамилия друга'],
+            ...($forComment ? [['key' => 'site_url', 'label' => 'Ссылка на сайт']] : []),
         ];
     }
 
@@ -36,6 +37,7 @@ final class StandardTextRenderer
             '{{brokerplus}}' => (string) ($values['brokerplus'] ?? self::BROKERPLUS),
             '{{friend_name}}' => (string) ($values['friend_name'] ?? ''),
             '{{friend_lastname}}' => (string) ($values['friend_lastname'] ?? ''),
+            '{{site_url}}' => $values['site_url'] ?? '',
         ];
 
         return str_replace(array_keys($replacements), array_values($replacements), $template);

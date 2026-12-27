@@ -20,8 +20,12 @@ class VkLoopStory extends Model
         'task_id',
         'is_active',
         'last_published_at',
+        'banner_post_id',
+        'banner_path',
+        'stopped_by_task_id',
         'last_attempt_at',
         'next_attempt_at',
+        'vk_save_pending',
     ];
 
     protected $casts = [
@@ -29,6 +33,7 @@ class VkLoopStory extends Model
         'last_published_at' => 'datetime',
         'last_attempt_at' => 'datetime',
         'next_attempt_at' => 'datetime',
+        'vk_save_pending' => 'boolean',
     ];
 
     public function offer(): BelongsTo

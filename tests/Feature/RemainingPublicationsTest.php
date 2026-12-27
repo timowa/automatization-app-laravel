@@ -29,6 +29,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function (): void {
+    \Illuminate\Support\Facades\Storage::fake('vk-loop-stories');
     $this->travelTo(now()->setDate(2026, 12, 19)->setTime(12, 0));
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true,
         'posting.channels.vk.enabled' => true, 'posting.channels.vk.default' => true]);
@@ -91,12 +92,12 @@ it('reconstructs the future cycle from one approved copy and restricts products 
         ->and(DB::table('vk_products')->count())->toBe(5)
         ->and(collect($this->vk->calls)->where('method', 'createProductsBatch')->pluck('group_id')->all())->toBe([12])
         ->and(collect($this->vk->calls)->firstWhere('method', 'uploadMarketPhoto')['image_count'])->toBe(10);
-    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->twice()
+    $this->mock(VkStoriesGenerator::class)->shouldReceive('generate')->once()
         ->andReturnUsing(function ($context) {
             expect($context->image)->toBe('https://kyzyl.brokerplus.ru/images/203/1.jpg')
                 ->and($context->offerId)->toBe(190)->and($context->postId)->toBe(VkWallPost::sole()->getFullId());
 
-            return tempnam(sys_get_temp_dir(), 'future-story');
+            return \Tests\Fixtures\VkStoryImage::temporary();
         });
     $this->travelTo(now()->setDate(2026, 12, 21)->setTime(10, 0));
     $this->artisan('vk:publish-loop-stories')->assertSuccessful();
