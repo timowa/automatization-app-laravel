@@ -10,12 +10,18 @@ use CurlHandle;
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\RequestInterface;
 use VK\Client\VKApiClient;
 
 class VkVideoTransport
 {
+    private const DELIVERY_HOST = 's3.ru1.storage.beget.cloud';
+
+    private const MAX_REDIRECTS = 3;
+
     public function download(string $url, string $part, int $limit): int
     {
         [$curl, $ip] = $this->request($url, config('vk-video.source_hosts', []), false);
@@ -24,33 +30,28 @@ class VkVideoTransport
             throw new VideoOperationFailed('storage_write_failed', true);
         }
         @chmod($part, 0600);
-        $bytes = 0;
-        $tooLarge = false;
+        $deadline = microtime(true) + 90;
         try {
-            curl_setopt($curl, CURLOPT_WRITEFUNCTION, static function (CurlHandle $curl, string $chunk) use ($file, $limit, &$bytes, &$tooLarge): int {
-                if ($bytes + strlen($chunk) > $limit) {
-                    $tooLarge = true;
-
-                    return 0;
+            for ($redirects = 0; ; $redirects++) {
+                $remaining = (int) (($deadline - microtime(true)) * 1000);
+                if ($remaining <= 0) {
+                    throw new VideoOperationFailed('source_unavailable', true);
                 }
-                $written = fwrite($file, $chunk);
-                $bytes += $written ?: 0;
-
-                return $written ?: 0;
-            });
-            $result = curl_exec($curl);
-            $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-            $length = curl_getinfo($curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T);
-            if ($tooLarge || $length > $limit) {
-                throw new VideoOperationFailed('video_too_large');
+                curl_setopt($curl, CURLOPT_TIMEOUT_MS, $remaining);
+                [$bytes, $location] = $this->readSource($curl, $ip, $file, $limit);
+                if ($location === null) {
+                    break;
+                }
+                if ($redirects >= self::MAX_REDIRECTS || preg_match('/[\x00-\x20\x7f\\\\]/', $location)) {
+                    throw new VideoOperationFailed('redirect_forbidden');
+                }
+                try {
+                    $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+                } catch (\InvalidArgumentException) {
+                    throw new VideoOperationFailed('redirect_forbidden');
+                }
+                [$curl, $ip] = $this->request($url, [...config('vk-video.source_hosts', []), self::DELIVERY_HOST], false);
             }
-            if ($status >= 300 && $status < 400) {
-                throw new VideoOperationFailed('redirect_forbidden');
-            }
-            if ($result === false || $status !== 200 || ($length >= 0 && $length !== $bytes)) {
-                throw new VideoOperationFailed('source_unavailable', $status === 0 || $status === 200 || $status === 429 || $status >= 500);
-            }
-            $this->checkPeer($curl, $ip);
         } finally {
             fclose($file);
         }
@@ -61,6 +62,62 @@ class VkVideoTransport
         }
 
         return $bytes;
+    }
+
+    /** @param resource $file
+     *  @return array{int, ?string}
+     */
+    protected function readSource(CurlHandle $curl, string $ip, $file, int $limit): array
+    {
+        $bytes = 0;
+        $locations = [];
+        $tooLarge = false;
+        curl_setopt_array($curl, [
+            CURLOPT_HEADERFUNCTION => static function (CurlHandle $handle, string $line) use (&$locations): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $locations = [];
+                } elseif (stripos($line, 'Location:') === 0) {
+                    $locations[] = trim(substr($line, 9), " \t\r\n");
+                }
+
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION => static function (CurlHandle $handle, string $chunk) use ($file, $limit, &$bytes, &$tooLarge): int {
+                if (curl_getinfo($handle, CURLINFO_RESPONSE_CODE) !== 200) {
+                    return 0;
+                }
+                if ($bytes + strlen($chunk) > $limit) {
+                    $tooLarge = true;
+
+                    return 0;
+                }
+                $written = fwrite($file, $chunk);
+                $bytes += $written ?: 0;
+
+                return $written ?: 0;
+            },
+        ]);
+        $result = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        if ($status !== 0) {
+            $this->checkPeer($curl, $ip);
+        }
+        if (in_array($status, [301, 302, 303, 307, 308], true)) {
+            if (count($locations) !== 1 || $locations[0] === '') {
+                throw new VideoOperationFailed('redirect_forbidden');
+            }
+
+            return [0, $locations[0]];
+        }
+        $length = curl_getinfo($curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T);
+        if ($tooLarge || ($status === 200 && $length > $limit)) {
+            throw new VideoOperationFailed('video_too_large');
+        }
+        if ($result === false || $status !== 200 || ($length >= 0 && $length !== $bytes)) {
+            throw new VideoOperationFailed('source_unavailable', $status === 0 || $status === 200 || $status === 429 || $status >= 500);
+        }
+
+        return [$bytes, null];
     }
 
     public function checkAccess(string $token, int $owner): void
@@ -114,7 +171,12 @@ class VkVideoTransport
                 return strlen($chunk);
             },
         ]);
-        if (curl_exec($curl) === false || (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+        $result = curl_exec($curl);
+        if ($result === false && in_array(curl_errno($curl), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT], true)
+            && curl_getinfo($curl, CURLINFO_REQUEST_SIZE) === 0) {
+            throw new VideoOperationFailed('transfer_not_started', true);
+        }
+        if ($result === false || (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
             throw new VideoOperationFailed('transfer_response_missing');
         }
         $this->checkPeer($curl, $ip);
@@ -132,6 +194,68 @@ class VkVideoTransport
         $result = $this->sdk()->video()->get($token, ['videos' => "{$owner}_{$video}"]);
 
         return $result['items'][0] ?? null;
+    }
+
+    public function attachToPost(string $token, int $owner, int $postId, int $video): void
+    {
+        $sdk = $this->sdk();
+        $result = $sdk->wall()->getById($token, ['posts' => ["{$owner}_{$postId}"]]);
+        $post = ($result['items'] ?? $result)[0] ?? null;
+        if ((int) ($post['owner_id'] ?? 0) !== $owner || (int) ($post['id'] ?? 0) !== $postId) {
+            throw new VideoOperationFailed('post_not_found', true);
+        }
+
+        $target = "video{$owner}_{$video}";
+        $attachments = [];
+        $lastPhoto = null;
+        foreach ($post['attachments'] ?? [] as $attachment) {
+            $type = $attachment['type'] ?? '';
+            $media = $attachment[$type] ?? [];
+            if ($type === 'link' && ! empty($media['url'])) {
+                $attachments[] = $media['url'];
+                continue;
+            }
+            if (! preg_match('/\A[a-z_]+\z/', $type) || ! isset($media['owner_id'], $media['id'])) {
+                throw new VideoOperationFailed('post_attachment_unsupported');
+            }
+            $reference = sprintf('%s%d_%d', $type, $media['owner_id'], $media['id']);
+            if ($reference === $target) {
+                $this->makeVideoVisible($sdk, $token, $owner, $video);
+                return;
+            }
+            if ($type === 'photo') {
+                $lastPhoto = count($attachments);
+            }
+            $attachments[] = empty($media['access_key']) ? $reference : $reference.'_'.$media['access_key'];
+        }
+        if ($lastPhoto === null && count($attachments) >= 10) {
+            throw new VideoOperationFailed('post_media_limit');
+        }
+
+        if ($lastPhoto === null) {
+            $attachments[] = $target;
+        } else {
+            $attachments[$lastPhoto] = $target;
+        }
+        $result = $sdk->wall()->edit($token, [
+            'owner_id' => $owner,
+            'post_id' => $postId,
+            'message' => $post['text'] ?? '',
+            'attachments' => $attachments,
+        ]);
+        if ((int) ($result['post_id'] ?? 0) !== $postId) {
+            throw new VideoOperationFailed('post_edit_unconfirmed', true);
+        }
+
+        $this->makeVideoVisible($sdk, $token, $owner, $video);
+    }
+
+    private function makeVideoVisible(VKApiClient $sdk, string $token, int $owner, int $video): void
+    {
+        $result = $sdk->video()->edit($token, ['owner_id' => $owner, 'video_id' => $video, 'privacy_view' => ['all']]);
+        if ($result !== 1) {
+            throw new VideoOperationFailed('video_visibility_unconfirmed', true);
+        }
     }
 
     private function sdk(): VKApiClient

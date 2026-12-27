@@ -39,6 +39,11 @@ final class ProcessVkVideo
         }
 
         DB::transaction(function () use ($row, $lease, $changes): void {
+            if ($changes['phase'] === 'cancelled' && $this->leased($row->id, $lease)->lockForUpdate()->first(['id']) !== null
+                && $this->tokenFor($this->eligibleOffer($row), (int) $row->owner_id) !== null) {
+                $changes = $this->schedule($row->phase, 0);
+            }
+
             if ($this->leased($row->id, $lease)->update($changes + [
                 'lease_until' => null,
                 'lease_token' => null,
@@ -245,7 +250,8 @@ final class ProcessVkVideo
         }
 
         $this->checkBeforeSend($row, $token);
-        $url = Crypt::decryptString($row->upload_url);
+        $encryptedUrl = $row->upload_url;
+        $url = Crypt::decryptString($encryptedUrl);
         try {
             $this->transport->checkUploadAddress($url);
         } catch (VideoOperationFailed $error) {
@@ -257,7 +263,26 @@ final class ProcessVkVideo
         }
         $deadline = now()->addHours(2)->toDateTimeString();
         $this->begin($row, $lease, 'transferring', ['confirm_until' => $deadline, 'upload_url' => null]);
-        $receipt = $this->transport->transfer($url, $path);
+        try {
+            $receipt = $this->transport->transfer($url, $path);
+        } catch (VideoOperationFailed $error) {
+            if (! in_array($error->reason, ['transfer_not_started', 'dns_unavailable'], true)) {
+                throw $error;
+            }
+
+            $attempt = (int) $row->attempts + 1;
+            $delay = [1 => 60, 2 => 180][$attempt] ?? null;
+            if ($delay === null) {
+                return $this->stop('review', 'transfer_attempts_exhausted') + ['attempts' => $attempt];
+            }
+
+            return $this->schedule('reserved', $delay, [
+                'attempts' => $attempt,
+                'error_code' => $error->reason,
+                'confirm_until' => null,
+                'upload_url' => $encryptedUrl,
+            ]);
+        }
         $valid = (int) ($receipt['video_id'] ?? 0) === (int) $row->video_id
             && (int) ($receipt['size'] ?? 0) === (int) $row->file_bytes
             && (int) ($receipt['owner_id'] ?? $row->owner_id) === (int) $row->owner_id;
@@ -322,7 +347,7 @@ final class ProcessVkVideo
         }
         if ($reason === 'vk_rate_limit' || ($error instanceof VideoOperationFailed && $error->retryable)
             || ($row->phase === 'ready' && ! $error instanceof VideoOperationFailed)) {
-            $delays = [60, 180, 600];
+            $delays = [60, 180];
             $attempt = (int) $row->attempts;
             if (isset($delays[$attempt])) {
                 $phase = $row->phase === 'reserving' ? 'ready' : $row->phase;

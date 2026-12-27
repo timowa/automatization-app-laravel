@@ -11,6 +11,104 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
+it('replaces the last photo in place and avoids editing the post a second time', function (int $photoCount): void {
+    $photos = $photoCount ? array_map(fn (int $id) => ['type' => 'photo', 'photo' => ['owner_id' => 55552, 'id' => $id]], range(1, $photoCount)) : [];
+    $video = ['type' => 'video', 'video' => ['owner_id' => 55552, 'id' => 192]];
+    $link = ['type' => 'link', 'link' => ['url' => 'https://example.test/property']];
+    $attachments = [...$photos, $link];
+    $remainingPhotos = array_slice($photos, 0, -1);
+    $edited = $photoCount ? [...$remainingPhotos, $video, $link] : [$link, $video];
+    $fullWithoutPhotos = array_map(fn (int $id) => ['type' => 'video', 'video' => ['owner_id' => 55552, 'id' => $id]], range(1, 10));
+    $post = ['owner_id' => 55552, 'id' => 42, 'text' => 'Объект', 'attachments' => $attachments];
+    $response = fn (array $post) => new Response(200, [], json_encode(['response' => ['items' => [$post]]]));
+    $http = new MockHandler([
+        $response($post),
+        new Response(200, [], '{"response":{"post_id":42}}'),
+        new Response(200, [], '{"response":1}'),
+        $response(array_replace($post, ['attachments' => $edited])),
+        new Response(200, [], '{"response":1}'),
+        $response(array_replace($post, ['attachments' => $fullWithoutPhotos])),
+    ]);
+    $requests = [];
+    $stack = HandlerStack::create(function ($request, $options) use (&$requests, $http) {
+        $requests[] = $request;
+
+        return $http($request, $options);
+    });
+    $transport = new class($stack) extends VkVideoTransport
+    {
+        public function __construct(private HandlerStack $stack) {}
+
+        protected function handler(): HandlerStack
+        {
+            return clone $this->stack;
+        }
+    };
+
+    $transport->attachToPost('test-token', 55552, 42, 192);
+    $transport->attachToPost('test-token', 55552, 42, 192);
+    expect(fn () => $transport->attachToPost('test-token', 55552, 42, 192))
+        ->toThrow(VideoOperationFailed::class, 'post_media_limit');
+    expect(array_map(fn ($request) => $request->getUri()->getPath(), $requests))
+        ->toBe(['/method/wall.getById', '/method/wall.edit', '/method/video.edit', '/method/wall.getById', '/method/video.edit', '/method/wall.getById']);
+    parse_str((string) $requests[1]->getBody(), $edit);
+    $references = array_map(fn (array $photo) => 'photo55552_'.$photo['photo']['id'], $remainingPhotos);
+    expect($edit['message'])->toBe('Объект')
+        ->and($edit['attachments'])->toBe(implode(',', $photoCount
+            ? [...$references, 'video55552_192', $link['link']['url']]
+            : [$link['link']['url'], 'video55552_192']));
+})->with([10, 3, 0]);
+
+it('fully writes a direct response or follows only validated video redirects', function (array $locations, array $hosts, ?string $failure): void {
+    $fixture = file_get_contents(base_path('tests/Fixtures/vk-video.mp4'));
+    $transport = new class($locations, $fixture) extends VkVideoTransport
+    {
+        public array $hosts = [];
+
+        public int $requests = 0;
+
+        public function __construct(private array $locations, private string $fixture) {}
+
+        protected function resolve(string $host): array
+        {
+            $this->hosts[] = $host;
+
+            return [['ip' => str_contains($this->locations[0] ?? '', 'private-test') && $host === 's3.ru1.storage.beget.cloud'
+                ? '127.0.0.1' : '93.184.216.34']];
+        }
+
+        protected function readSource(CurlHandle $curl, string $ip, $file, int $limit): array
+        {
+            $this->requests++;
+            $location = array_shift($this->locations);
+            return $location === null ? [fwrite($file, $this->fixture), null] : [0, $location];
+        }
+    };
+
+    $file = tempnam(sys_get_temp_dir(), 'vk-video-source');
+    unlink($file);
+    $download = fn () => $transport->download('https://abakan.brokerplus.ru/start.mp4', $file, strlen($fixture));
+    try {
+        if ($failure === null) {
+            expect($download())->toBe(strlen($fixture))->and(file_get_contents($file))->toBe($fixture);
+        } else {
+            expect($download)->toThrow(VideoOperationFailed::class, $failure);
+            expect(file_get_contents($file))->toBe('');
+        }
+        expect($transport->hosts)->toBe($hosts);
+        expect($transport->requests)->toBe($failure === 'address_forbidden' && count($hosts) === 2 ? 1 : count($hosts));
+    } finally {
+        unlink($file);
+    }
+})->with([
+    'direct' => [[], ['abakan.brokerplus.ru'], null],
+    'chain' => [['/next', 'https://s3.ru1.storage.beget.cloud/video.mp4?signature=synthetic', '?signature=final'], ['abakan.brokerplus.ru', 'abakan.brokerplus.ru', 's3.ru1.storage.beget.cloud', 's3.ru1.storage.beget.cloud'], null],
+    'lookalike' => [['https://s3.ru1.storage.beget.cloud.example.test/video.mp4'], ['abakan.brokerplus.ru'], 'host_forbidden'],
+    'http' => [['http://s3.ru1.storage.beget.cloud/video.mp4'], ['abakan.brokerplus.ru'], 'address_forbidden'],
+    'private address' => [['https://s3.ru1.storage.beget.cloud/private-test', '/private-test'], ['abakan.brokerplus.ru', 's3.ru1.storage.beget.cloud'], 'address_forbidden'],
+    'redirect limit' => [['/first', '/second', '/third', '/fourth'], array_fill(0, 4, 'abakan.brokerplus.ru'), 'redirect_forbidden'],
+]);
+
 it('rejects unauthorized source URLs before DNS or a file write', function (string $url, string $reason): void {
     $transport = new class extends VkVideoTransport
     {

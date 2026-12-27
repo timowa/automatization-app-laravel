@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Jobs\AttachVkVideoJob;
 use App\Jobs\UploadVkVideoJob;
+use App\Services\Vk\Video\AttachVkVideo;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Bus;
@@ -36,6 +38,27 @@ final class DispatchVkVideosCommand extends Command
                 ]);
             }
         });
+
+        if (config('vk-video.enabled')) {
+            AttachVkVideo::ready()->where('selection.next_at', '<=', now())
+                ->select('selection.publication_id')->distinct()->eachById(function (object $selection): void {
+                    $id = (int) $selection->publication_id;
+                    $queue = DB::table('vk_post_videos')->where('publication_id', $id);
+                    $until = now()->addMinutes(15);
+                    if ((clone $queue)->where('next_at', '<=', now())->update(['next_at' => $until]) !== 1) {
+                        return;
+                    }
+
+                    try {
+                        Bus::dispatch(new AttachVkVideoJob($id));
+                    } catch (Throwable) {
+                        $queue->where('next_at', $until)->update(['next_at' => now()]);
+                        Log::channel('vk-videos')->warning('Не удалось поставить добавление видео к посту в очередь', [
+                            'publication_id' => $id,
+                        ]);
+                    }
+                }, 100, 'selection.publication_id', 'publication_id');
+        }
 
         return self::SUCCESS;
     }

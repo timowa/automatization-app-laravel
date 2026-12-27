@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 use App\Enums\PublicationTaskType;
 use App\Enums\ScenarioType;
+use App\Jobs\AttachVkVideoJob;
 use App\Jobs\UploadVkVideoJob;
 use App\Models\Agent;
 use App\Models\Offer;
 use App\Models\VkUser;
+use App\Models\VkWallPost;
+use App\Services\Vk\Video\ProcessVkVideo;
 use App\Services\Vk\Video\VideoOperationFailed;
 use App\Services\Vk\Video\VkVideoTransport;
 use Illuminate\Events\CallQueuedListener;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -50,6 +54,95 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     File::deleteDirectory(config('vk-video.directory'));
+});
+
+it('uploads both webhook videos, saves one choice across retries and shares uploads only within an agent', function (): void {
+    $sources = [
+        'clipDownloadUrl' => 'https://abakan.brokerplus.ru/media/video/b3fb9c4fbc132015c9d1882bfa98fa42b22a747e0b0bd44556973d097312532b.mp4',
+        'horizontalVideoDownloadUrl' => 'https://abakan.brokerplus.ru/media/video/b8bbddf334f31477b04e711ebb4fab93a23468d5ce53fa0cdaf612885f9026e0.mp4',
+    ];
+    $data = array_replace($this->offerData, $sources, [
+        'id' => 53663, 'code' => '419-193',
+        'photos' => array_map(fn (int $id) => ['url' => "https://abakan.brokerplus.ru/images/test-{$id}.jpg", 'type' => 'интерьер'], range(1, 10)),
+    ]);
+    $this->postJson('/offer', ['offers' => [$data]])->assertOk();
+    $offer = Offer::sole();
+    $task = $offer->publication->tasks()->where('type', PublicationTaskType::VK_POST->value)->sole();
+    VkWallPost::create(['offer_id' => $offer->id, 'task_id' => $task->id, 'owner_id' => 55552, 'post_id' => 42]);
+    $offer->publication->tasks()->update(['status' => 'success']);
+
+    $uploads = DB::table('vk_video_uploads')->orderBy('id')->get();
+    expect($uploads->map(fn (object $row) => Crypt::decryptString($row->source_url))->all())->toEqualCanonicalizing(array_values($sources));
+    $processor = app(ProcessVkVideo::class);
+    $this->transport->shouldReceive('checkAccess')->times(4)->with('synthetic-52', 55552);
+    foreach ($uploads as $index => $upload) {
+        $video = 192 + $index;
+        $address = $this->uploadUrl.'&video='.$video;
+        $this->transport->shouldReceive('download')->once()->with(Crypt::decryptString($upload->source_url), Mockery::type('string'), config('vk-video.max_bytes'))
+            ->andReturnUsing(fn ($url, $part) => file_put_contents($part, $this->fixture));
+        $this->transport->shouldReceive('reserve')->once()->with('synthetic-52', (int) $upload->id)
+            ->andReturn(['owner_id' => 55552, 'video_id' => $video, 'upload_url' => $address]);
+        $this->transport->shouldReceive('checkUploadAddress')->once()->with($address);
+        $this->transport->shouldReceive('transfer')->once()->with($address, Mockery::type('string'))
+            ->andReturn(['video_id' => $video, 'size' => strlen($this->fixture)]);
+        $this->transport->shouldReceive('lookup')->once()->with('synthetic-52', 55552, $video)
+            ->andReturn(array_replace(playableVkVideo(), ['id' => $video]));
+        foreach (['ready', 'reserved', 'confirming', 'cleanup', 'complete'] as $phase) {
+            $processor->execute($upload->id);
+            expect(DB::table('vk_video_uploads')->where('id', $upload->id)->value('phase'))->toBe($phase);
+            $this->travel(61)->seconds();
+        }
+        if ($index === 0) {
+            $this->artisan('vk:dispatch-videos')->assertSuccessful();
+            Queue::assertNotPushed(AttachVkVideoJob::class);
+        }
+    }
+
+    $this->transport->shouldReceive('attachToPost')->once()->with('synthetic-52', 55552, 42, Mockery::on(fn ($id) => in_array($id, [192, 193], true)))
+        ->andThrow(new VideoOperationFailed('response_lost', true));
+    $this->artisan('vk:dispatch-videos')->assertSuccessful();
+    $job = Queue::pushed(AttachVkVideoJob::class)->sole();
+    app()->call([$job, 'handle']);
+    $selection = DB::table('vk_post_videos')->sole();
+    expect($selection->upload_id)->not->toBeNull()->and($selection->attached_at)->toBeNull();
+    $selectedVideo = (int) DB::table('vk_video_uploads')->where('id', $selection->upload_id)->value('video_id');
+    $this->transport->shouldReceive('attachToPost')->once()->with('synthetic-52', 55552, 42, $selectedVideo);
+    $this->travel(11)->minutes();
+    $this->artisan('vk:dispatch-videos')->assertSuccessful();
+    app()->call([Queue::pushed(AttachVkVideoJob::class)->last(), 'handle']);
+    app()->call([$job, 'handle']);
+    expect(DB::table('vk_post_videos')->sole()->attached_at)->not->toBeNull();
+
+    $this->postJson('/offer', ['offers' => [$data, array_replace($data, ['id' => 53664, 'code' => '419-194'])]])->assertOk();
+    $this->assertDatabaseCount('vk_video_uploads', 2);
+    expect(DB::table('vk_video_sources')->distinct()->count('offer_id'))->toBe(2);
+
+    $second = Agent::factory()->create(['phone' => '79990000053']);
+    VkUser::factory()->for($second)->create(['vk_user_id' => 55553, 'vk_token' => 'synthetic-53']);
+    $this->postJson('/offer', ['offers' => [array_replace($data, ['agent' => ['phone' => '+'.$second->phone]])]])->assertOk();
+    $this->assertDatabaseCount('vk_video_uploads', 4);
+    $secondUploads = DB::table('vk_video_uploads')->where('agent_id', $second->id)->where('owner_id', 55553)->get();
+    expect($secondUploads)->toHaveCount(2);
+    $this->travel(11)->minutes();
+    $this->transport->shouldReceive('checkAccess')->times(4)->with('synthetic-53', 55553);
+    foreach ($secondUploads as $index => $upload) {
+        $video = 292 + $index;
+        $address = $this->uploadUrl.'&video='.$video;
+        $this->transport->shouldReceive('download')->once()->with(Crypt::decryptString($upload->source_url), Mockery::type('string'), config('vk-video.max_bytes'))
+            ->andReturnUsing(fn ($url, $part) => file_put_contents($part, $this->fixture));
+        $this->transport->shouldReceive('reserve')->once()->with('synthetic-53', (int) $upload->id)
+            ->andReturn(['owner_id' => 55553, 'video_id' => $video, 'upload_url' => $address]);
+        $this->transport->shouldReceive('checkUploadAddress')->once()->with($address);
+        $this->transport->shouldReceive('transfer')->once()->with($address, Mockery::type('string'))
+            ->andReturn(['video_id' => $video, 'size' => strlen($this->fixture)]);
+        $this->transport->shouldReceive('lookup')->once()->with('synthetic-53', 55553, $video)
+            ->andReturn(array_replace(playableVkVideo(), ['owner_id' => 55553, 'id' => $video]));
+        foreach (range(1, 5) as $step) {
+            $processor->execute($upload->id);
+            $this->travel(61)->seconds();
+        }
+        expect(DB::table('vk_video_uploads')->where('id', $upload->id)->value('phase'))->toBe('complete');
+    }
 });
 
 function videoWork(): object
@@ -95,6 +188,52 @@ function playableVkVideo(): array
 {
     return ['id' => 192, 'owner_id' => 55552, 'duration' => 2, 'player' => 'https://vk.com/video_ext.php'];
 }
+
+it('retries only proven pre-send failures with the same allocation and stops at three sends', function (bool $thirdSucceeds): void {
+    $this->freezeSecond();
+    $data = array_replace($this->offerData, ['clipDownloadUrl' => $this->url]);
+    $this->postJson('/offer', ['offers' => [$data]])->assertOk();
+    DB::table('publication_tasks')->where('type', PublicationTaskType::VK_POST->value)->update(['status' => 'failed']);
+    $this->transport->shouldReceive('download')->once()->andReturnUsing(
+        fn (string $url, string $part): int => file_put_contents($part, $this->fixture),
+    );
+    $this->transport->shouldReceive('checkAccess')->times(4)->with('synthetic-52', 55552);
+    $this->transport->shouldReceive('reserve')->once()->andReturn([
+        'owner_id' => 55552, 'video_id' => 192, 'upload_url' => $this->uploadUrl,
+    ]);
+    $this->transport->shouldReceive('checkUploadAddress')->times(3)->with($this->uploadUrl);
+    $sends = 0;
+    $this->transport->shouldReceive('transfer')->times(3)->with($this->uploadUrl, Mockery::type('string'))
+        ->andReturnUsing(function () use (&$sends, $thirdSucceeds): array {
+            expect(videoWork()->upload_url)->toBeNull()->and((int) videoWork()->video_id)->toBe(192);
+            if (++$sends < 3 || ! $thirdSucceeds) {
+                throw new VideoOperationFailed('transfer_not_started', true);
+            }
+
+            return ['video_id' => 192, 'size' => strlen($this->fixture)];
+        });
+
+    videoStep($this);
+    expect(videoWork()->phase)->toBe('ready');
+    videoStep($this);
+    expect(videoWork()->phase)->toBe('reserved');
+    foreach ([60, 180] as $attempt => $delay) {
+        $next = now()->addSeconds($delay)->toDateTimeString();
+        videoStep($this);
+        $row = videoWork();
+        expect($row->phase)->toBe('reserved')->and($row->next_at)->toBe($next)
+            ->and((int) $row->attempts)->toBe($attempt + 1)
+            ->and(Crypt::decryptString($row->upload_url))->toBe($this->uploadUrl);
+        $this->travel($delay + 1)->seconds();
+    }
+
+    videoStep($this);
+    expect(videoWork()->phase)->toBe($thirdSucceeds ? 'confirming' : 'review')
+        ->and(videoWork()->upload_url)->toBeNull();
+    if (! $thirdSucceeds) {
+        expect(videoWork()->error_code)->toBe('transfer_attempts_exhausted')->and(videoWork()->next_at)->toBeNull();
+    }
+})->with([true, false]);
 
 it('plans, transfers, confirms and cleans each supported video source independently', function (string $field): void {
     $data = array_replace($this->offerData, [$field => $field === 'panoramaReels'
