@@ -12,7 +12,6 @@ use App\Scenarios\TaskDispatcher;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Vk\Video\ProcessVkVideo;
 use App\Services\Vk\Video\VideoOperationFailed;
-use App\Services\Vk\Video\VkVideoSettings;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Queue\InteractsWithQueue;
@@ -72,6 +71,7 @@ final class UploadPublicationVideoJob implements ShouldQueue
         } catch (Throwable $error) {
             $reason = $error instanceof VideoOperationFailed ? $error->reason : 'video_upload_failed';
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
+            Log::channel('job')->warning('VK: Ошибка загрузки видео', ['task_id' => $task->id]);
             Log::channel($task->type->logChannel())->warning('Загрузка видео остановлена', [
                 'task_id' => $task->id, 'code' => $reason,
             ]);
@@ -88,9 +88,6 @@ final class UploadPublicationVideoJob implements ShouldQueue
         if ($owner <= 0 || (int) (clone $query)->value('owner_id') !== $owner) {
             throw new VideoOperationFailed('assignment_or_access_changed');
         }
-        if (! app(VkVideoSettings::class)->get()['upload_enabled']) {
-            throw new VideoOperationFailed('upload_paused');
-        }
 
         $vk->execute($id);
         $row = $query->sole();
@@ -104,6 +101,6 @@ final class UploadPublicationVideoJob implements ShouldQueue
         $next = Carbon::parse($row->next_at)->getTimestamp();
         $lease = $row->lease_until === null ? 0 : Carbon::parse($row->lease_until)->getTimestamp();
 
-        return max(0, $next - now()->timestamp, $lease - now()->timestamp);
+        return max(1, $next - now()->timestamp, $lease - now()->timestamp);
     }
 }

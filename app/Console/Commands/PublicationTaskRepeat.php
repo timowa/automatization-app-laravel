@@ -1,59 +1,35 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Console\Commands;
 
-use App\Enums\PublicationTaskStatus;
-use App\Helpers\JobResolver;
-use App\Models\PublicationTask;
-use App\Services\Posting\PostingTaskGate;
-use Illuminate\Console\Attributes\Description;
-use Illuminate\Console\Attributes\Signature;
+use App\Actions\RetryPublicationTask;
+use DomainException;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
 
-#[Signature('publication:task-repeat {taskId}')]
-#[Description('Command description')]
-class PublicationTaskRepeat extends Command
+final class PublicationTaskRepeat extends Command
 {
-    protected $signature = 'publication:task-repeat';
+    protected $signature = 'publication:task-repeat {taskId}';
 
     protected $description = 'Повторение выполнения задания публикации';
 
-    /**
-     * Execute the console command.
-     */
-    public function handle(
-        JobResolver $jobResolver,
-        PostingTaskGate $gate,
-    ) {
-        return DB::transaction(function () use ($jobResolver, $gate): int {
-            $task = PublicationTask::lockForUpdate()->findOrFail($this->argument('taskId'));
-            if ($task->status === PublicationTaskStatus::SUCCESS) {
-                $this->info('Задача уже выполнена');
+    public function handle(RetryPublicationTask $retry): int
+    {
+        try {
+            $task = $retry->execute((int) $this->argument('taskId'));
+        } catch (DomainException $error) {
+            $this->error($error->getMessage());
 
-                return self::SUCCESS;
-            }
-
-            if ($task->status !== PublicationTaskStatus::FAILED) {
-                $this->error('Повтор доступен для задачи с ошибкой');
-
-                return self::FAILURE;
-            }
-
-            if (($reason = $gate->reason($task)) !== null) {
-                $this->error($reason);
-
-                return self::FAILURE;
-            }
-
-            $this->info("Повторяем task #{$task->id}");
-            $task->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
-            $job = $jobResolver->resolve($task->type);
-            Bus::dispatch((new $job($task->id))->beforeCommit());
-            $this->info("Task #{$task->id} поставлен в очередь");
+            return self::FAILURE;
+        }
+        if ($task === null) {
+            $this->info('Задача уже выполнена');
 
             return self::SUCCESS;
-        });
+        }
+        $this->info("Задача №{$task->id} поставлена в очередь");
+
+        return self::SUCCESS;
     }
 }

@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Scenarios\TaskDispatcher;
@@ -37,7 +36,7 @@ class ExecuteChannelTaskJob implements ShouldQueue
     public function __construct(public readonly int $taskId) {}
 
     public function handle(ChannelRegistry $channels, PostingTaskGate $gate,
-        PublicationTaskDependencyResolver $dependencies, TaskDispatcher $dispatcher): void
+        TaskDispatcher $dispatcher): void
     {
         $task = PublicationTask::with('publication.offer.agent', 'parentTask')->findOrFail($this->taskId);
         if (! in_array($task->status, [PublicationTaskStatus::QUEUED, PublicationTaskStatus::PENDING], true)) {
@@ -131,7 +130,6 @@ class ExecuteChannelTaskJob implements ShouldQueue
             default => $task->type->label().' — выполнено',
         };
         Log::channel('job')->info($channel.': '.$message, ['task_id' => $task->id, 'external_id' => $result]);
-        $dependencies->release($task->id);
         $dispatcher->dispatch($publication->id);
     }
 

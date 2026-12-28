@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Services\ChangelogService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ChangelogTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_current_version_matches_first_release(): void
     {
         $changelog = app(ChangelogService::class);
@@ -72,19 +75,15 @@ class ChangelogTest extends TestCase
         $response->assertSessionHas(ChangelogService::SESSION_SEEN_VERSION_KEY, $current);
     }
 
-    public function test_badge_hidden_after_version_already_seen_in_session(): void
+    public function test_regular_pages_keep_the_badge_until_the_version_is_opened(): void
     {
-        $this->withoutVite();
-
+        $key = ChangelogService::SESSION_SEEN_VERSION_KEY;
         $current = app(ChangelogService::class)->current();
-
-        $response = $this->withSession([
-            'is_admin' => true,
-            ChangelogService::SESSION_SEEN_VERSION_KEY => $current,
-        ])->get('/changelog');
-
-        $response->assertOk();
-        $this->assertStringNotContainsString('id="version-new-badge"', $response->getContent());
+        $this->withSession(['is_admin' => true]);
+        $this->get('/agents')->assertOk()->assertSee('id="version-new-badge"', false)->assertSessionMissing($key);
+        $this->get('/agents')->assertOk()->assertSee('id="version-new-badge"', false)->assertSessionMissing($key);
+        $this->postJson('/changelog/seen')->assertOk()->assertSessionHas($key, $current);
+        $this->get('/agents')->assertOk()->assertDontSee('id="version-new-badge"', false)->assertSessionHas($key, $current);
     }
 
     public function test_version_menu_partial_renders_badge_flag(): void

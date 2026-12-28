@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services\Vk\Video;
 
+use App\Enums\OfferStatus;
 use App\Models\VkUser;
+use App\Services\OfferSnapshots;
 use Illuminate\Support\Facades\DB;
 
 final class DeleteVkArchiveVideo
@@ -12,9 +14,9 @@ final class DeleteVkArchiveVideo
     public function __construct(private VkVideoTransport $transport) {}
 
     /** A null result means no video was created in VK. */
-    public function execute(int $uploadId): ?string
+    public function execute(int $uploadId, string $offerCode): ?string
     {
-        return DB::transaction(function () use ($uploadId): ?string {
+        return DB::transaction(function () use ($uploadId, $offerCode): ?string {
             $query = DB::table('vk_video_uploads')->where('id', $uploadId);
             $upload = $query->lockForUpdate()->first();
             if ($upload === null) {
@@ -24,6 +26,19 @@ final class DeleteVkArchiveVideo
             $reference = $upload->video_id === null ? null : "video{$upload->owner_id}_{$upload->video_id}";
             if ($upload->deleted_at !== null) {
                 return $reference;
+            }
+
+            $codes = DB::table('vk_video_sources as source')
+                ->join('offers as offer', 'offer.id', '=', 'source.offer_id')
+                ->where('source.upload_id', $uploadId)->distinct()->pluck('offer.code')
+                ->push($upload->offer_code)->unique();
+            if (! $codes->containsStrict($offerCode)) {
+                throw new VideoOperationFailed('video_record_mismatch');
+            }
+            $latest = OfferSnapshots::accepted()->whereIn('snapshot.code', $codes)
+                ->selectRaw('MAX(snapshot.id)')->groupBy('snapshot.code');
+            if (DB::table('offers')->whereIn('id', $latest)->where('status', '!=', OfferStatus::ARCHIVE->value)->exists()) {
+                throw new VideoOperationFailed('video_still_in_use');
             }
 
             if ($upload->lease_until !== null && $upload->lease_until > now()->toDateTimeString()) {

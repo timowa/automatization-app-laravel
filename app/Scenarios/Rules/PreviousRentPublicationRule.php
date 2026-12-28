@@ -2,21 +2,12 @@
 
 namespace App\Scenarios\Rules;
 
-use App\DTO\OfferChanged;
 use App\Enums\ScenarioType;
-use App\Models\Publication;
-use App\Scenarios\ScenarioRule;
 
-class PreviousRentPublicationRule extends ScenarioRule
+final class PreviousRentPublicationRule extends PreviousPublicationRule
 {
-    public function passes(OfferChanged $offerChanged): bool
+    protected function requiredScenario(): ScenarioType
     {
-        if ($offerChanged->previous === null) {
-            return false;
-        }
-
-        return Publication::where('channel', 'vk')->whereNotNull('scenario')->whereHas('offer', function ($query) use ($offerChanged): void {
-            $query->where('code', $offerChanged->current->code);
-        })->where('scenario', ScenarioType::RENT)->exists();
+        return ScenarioType::RENT;
     }
 }

@@ -7,7 +7,7 @@
 | Файл | Модуль |
 |---|---|
 | [webhook-and-offer.md](webhook-and-offer.md) | Приём вебхука, парсинг, DTO, модель Offer, дедупликация |
-| [scenarios.md](scenarios.md) | Сценарии публикации: правила, правила выбора сценариев ВКонтакте |
+| [scenarios.md](scenarios.md) | Правила выбора сценариев ВК и ОК, планы задач |
 | [publications-and-tasks.md](publications-and-tasks.md) | Публикации, задачи, зависимости, жизненный цикл |
 | [jobs.md](jobs.md) | Фоновые задачи ВКонтакте и Одноклассников |
 | [ok-posting.md](ok-posting.md) | Подключение Одноклассников, группы, посты, товары и Моменты |
@@ -37,7 +37,7 @@ OfferCreatedEvent → ProcessOfferListener (async)
     ↓
 PlanOfferChannels → OfferChangesDetector → OfferChanged DTO
     ↓
-ScenarioResolver (ВК) / OkPostingChannel (ОК)
+ScenarioPlanner → ScenarioResolver → VkPublicationPlanner / OkPublicationPlanner
     ↓
 CreatePublicationAction → Publication + PublicationTask[] для каждого канала
     ↓
@@ -47,3 +47,9 @@ Job: PROCESSING → SUCCESS → DependencyResolver → PENDING зависимы�
     ↓
 TaskDispatcher → Job::dispatch() (зависимые задачи)
 ```
+
+## Аудит мультиканальной публикации
+
+1. [Новые функции и риски загрузки медиа](audit/01-new-functionality.md)
+2. [Архитектура и общие правила каналов](audit/02-architecture.md)
+3. [Аудит тестов и команды проверки](audit/03-tests.md)

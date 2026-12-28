@@ -54,14 +54,7 @@ final class RegisterVkVideoSources
 
             $upload = DB::table('vk_video_uploads')->where($identity)->lockForUpdate()->sole(['id', 'video_id']);
             $uploadId = (int) $upload->id;
-            DB::table('vk_video_uploads')->where('id', $uploadId)->whereIn('phase', ['cancelled', 'failed'])
-                ->whereNull('video_id')->update([
-                    'owner_id' => $owner,
-                    'phase' => 'download',
-                    'next_at' => $now,
-                    'attempts' => 0,
-                    'error_code' => null,
-                ]);
+            $this->resumeFailed($uploadId);
             DB::table('vk_video_sources')->upsert([[
                 'upload_id' => $uploadId,
                 'offer_id' => $offer->id,
@@ -77,5 +70,21 @@ final class RegisterVkVideoSources
         }
 
         return $uploads;
+    }
+
+    /** Повтор допустим только до первой возможной отправки в ВК. */
+    public function resumeFailed(int $uploadId): void
+    {
+        DB::table('vk_video_uploads')->where('id', $uploadId)
+            ->whereIn('phase', ['cancelled', 'failed'])
+            ->whereNull('deleted_at')->whereNull('video_id')->whereNull('confirm_until')
+            ->whereNull('received_at')->whereNull('confirmed_at')->whereNull('lease_token')
+            ->update([
+                'phase' => 'download',
+                'next_at' => now(),
+                'attempts' => 0,
+                'error_code' => null,
+                'updated_at' => now(),
+            ]);
     }
 }

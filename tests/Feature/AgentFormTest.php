@@ -4,8 +4,9 @@ use App\Actions\Vk\SyncVkUserAction;
 use App\Models\Agent;
 use App\Models\VkUser;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
 
-uses(Tests\TestCase::class, RefreshDatabase::class);
+uses(TestCase::class, RefreshDatabase::class);
 
 it('shows only connected social profile IDs', function (): void {
     $this->withoutVite()->withSession(['is_admin' => true]);
@@ -47,12 +48,16 @@ it('saves agent details and publication permissions in the same form submission'
     $this->postJson('/agents/save/'.$agent->id, [...$data, 'phone' => '123'])
         ->assertUnprocessable();
     $this->assertDatabaseCount('agent_posting_channels', 0);
+    expect($agent->fresh()->only(['name', 'phone']))->toBe($agent->only(['name', 'phone']));
 
     $this->postJson('/agents/save/'.$agent->id, $data)->assertOk();
     $this->assertDatabaseCount('agent_posting_channels', 0);
 
     VkUser::factory()->create(['agent_id' => $agent->id]);
     $agent->okAccount()->create(['access_token' => 'private-token']);
+    $this->assertDatabaseHas('agents', ['id' => $agent->id, 'name' => $data['name'], 'phone' => '79991234567']);
+    $data['name'] = 'После подключения';
+    $data['phone'] = '+7 999 765-43-21';
     $this->mock(SyncVkUserAction::class)->shouldReceive('execute')->once()->andReturn(true);
 
     $this->postJson('/agents/save/'.$agent->id, $data)
@@ -61,7 +66,7 @@ it('saves agent details and publication permissions in the same form submission'
     $this->assertDatabaseHas('agents', [
         'id' => $agent->id,
         'name' => $data['name'],
-        'phone' => '79991234567',
+        'phone' => '79997654321',
     ]);
     $this->assertDatabaseHas('agent_posting_channels', [
         'agent_id' => $agent->id,

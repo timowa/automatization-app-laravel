@@ -41,10 +41,10 @@
 2. `ProcessOfferListener` вызывает `PlanOfferChannels`.
 3. Планировщик блокирует оффер и создаёт публикации каналов. Ошибка подготовки
    одного канала откатывает только его задачи, сохраняя `planning_failed`.
-4. ВК выбирает сценарий через `ScenarioResolver`; ОК — через `OkPostingChannel`.
-5. `CreatePublicationAction` создаёт задачи обоих каналов через общий `createPlan`:
-   сначала записи, затем ссылки на родителей. Для ВК зависимости по типам
-   по-прежнему определяет `PublicationTaskDependenceInspector`.
+4. Оба канала используют `ScenarioPlanner` и общий `ScenarioResolver`. Состав задач задают
+   `VkPublicationPlanner` и `OkPublicationPlanner` по [правилам сценариев](scenarios.md).
+5. `CreatePublicationAction::execute` записывает действия проверенного плана в порядке
+   зависимостей. У каждой задачи сразу есть окончательный начальный статус и ссылка на родителя.
 6. `TaskDispatcher` атомарно переводит готовые задачи в `queued` и через
    `JobResolver` выбирает исполнителя. Отдельного диспетчера ОК нет.
 7. Исполнитель проверяет разрешение своего канала через `PostingTaskGate`.

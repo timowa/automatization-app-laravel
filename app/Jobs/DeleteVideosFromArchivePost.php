@@ -11,6 +11,7 @@ use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Services\OfferSnapshots;
+use App\Services\Posting\ChannelRegistry;
 use App\Services\Vk\Video\DeleteVkArchiveVideo;
 use App\Services\Vk\Video\VideoOperationFailed;
 use App\Services\Vk\Video\VkVideoSettings;
@@ -33,7 +34,7 @@ final class DeleteVideosFromArchivePost implements ShouldQueue
 
     public function __construct(private readonly int $taskId, private readonly int $floodAttempt = 0) {}
 
-    public function handle(VkVideoSettings $settings, DeleteVkArchiveVideo $videos): void
+    public function handle(VkVideoSettings $settings, DeleteVkArchiveVideo $videos, ChannelRegistry $channels): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
         $attempt = new VkCreationAttempt($task);
@@ -49,6 +50,11 @@ final class DeleteVideosFromArchivePost implements ShouldQueue
             }
 
             $offer = $task->publication->offer;
+            if ($reason = $channels->disabledReason('vk', $offer->agent)) {
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => $reason]);
+
+                return;
+            }
             $latestStatus = OfferSnapshots::accepted()->where('snapshot.code', $offer->code)
                 ->latest('snapshot.id')->value('snapshot.status');
             if ($offer->status() !== OfferStatus::ARCHIVE || (int) $latestStatus !== OfferStatus::ARCHIVE->value) {
@@ -59,7 +65,7 @@ final class DeleteVideosFromArchivePost implements ShouldQueue
 
             $prefix = PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO->value.':';
             $uploadId = (int) substr($task->action_key, strlen($prefix));
-            $video = $videos->execute($uploadId);
+            $video = $videos->execute($uploadId, $offer->code);
             if ($video === null) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => 'Видео не было загружено во ВКонтакте.']);
 
@@ -70,6 +76,11 @@ final class DeleteVideosFromArchivePost implements ShouldQueue
             Log::channel('job')->info('VK: Видео архивного объекта удалено', ['task_id' => $task->id, 'video' => $video]);
         } catch (Throwable $error) {
             $reason = $error instanceof VideoOperationFailed ? $error->reason : 'vk_delete_failed';
+            if ($reason === 'video_still_in_use') {
+                $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => 'Видео используется объектом вне архива.']);
+
+                return;
+            }
             if ($reason === 'upload_in_progress' && $this->floodAttempt < 4) {
                 $this->scheduleRetry($task, $this->floodAttempt + 1, 60);
 

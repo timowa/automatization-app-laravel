@@ -1,33 +1,26 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Scenarios;
 
 use App\DTO\OfferChanged;
-use Illuminate\Support\Facades\Log;
+use App\DTO\ScenarioHistory;
 
-class ScenarioResolver
+final class ScenarioResolver
 {
-    public function __construct(
-        protected ScenarioFactory $scenarioFactory,
-    )
+    public function __construct(private readonly ScenarioFactory $factory) {}
+
+    public function resolve(OfferChanged $change, ScenarioHistory $history): ?Scenario
     {
-
-    }
-    public function resolve(OfferChanged $offerChanged): ?Scenario
-    {
-        $scenarios = $this->scenarioFactory->list();
-
-        foreach ($scenarios as $scenarioClass) {
-            $scenario = new $scenarioClass;
-            $rules = $scenario->rules();
-            foreach ($rules as $rule) {
-
-                $ruleObj = new $rule;
-                $passes = $ruleObj->passes($offerChanged);
-                if (!$passes) {
-                    continue(2);
+        foreach ($this->factory->list() as $class) {
+            $scenario = new $class;
+            foreach ($scenario->rules() as $rule) {
+                if (! (new $rule)->passes($change, $history)) {
+                    continue 2;
                 }
             }
+
             return $scenario;
         }
 

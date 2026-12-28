@@ -79,11 +79,7 @@ final class ProcessVkVideo
     {
         return DB::transaction(function () use ($id, $lease): ?stdClass {
             $row = DB::table('vk_video_uploads')->where('id', $id)
-                ->where(fn (Builder $due) => $due->where(fn (Builder $scheduled) => $scheduled
-                    ->where('phase', '!=', 'review')->where('next_at', '<=', now()))
-                    ->orWhere(fn (Builder $recover) => $recover->where('phase', 'review')
-                        ->where('error_code', 'reserved_file_missing')->whereNull('confirm_until')
-                        ->whereNull('received_at')->whereNull('confirmed_at')->whereNull('deleted_at')))
+                ->where('phase', '!=', 'review')->where('next_at', '<=', now())
                 ->where(fn (Builder $query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()))
                 ->lockForUpdate()->first();
             if ($row === null) {
@@ -97,10 +93,7 @@ final class ProcessVkVideo
                 'lease_token' => $lease,
                 'lease_until' => now()->addSeconds(self::LEASE_SECONDS),
             ];
-            if ($row->phase === 'review') {
-                $state += $this->freshDownload();
-            }
-            if (($state['phase'] ?? $row->phase) === 'download' && $row->file_key === null) {
+            if ($row->phase === 'download' && $row->file_key === null) {
                 $state['file_key'] = bin2hex(random_bytes(16));
             }
             DB::table('vk_video_uploads')->where('id', $id)->update($state);
@@ -140,7 +133,7 @@ final class ProcessVkVideo
     {
         $ids = DB::table('vk_video_sources as source')->join('publication_tasks as task', 'task.publication_id', '=', 'source.publication_id')
             ->where('source.upload_id', $row->id)->where('task.type', PublicationTaskType::VK_POST->value)
-            ->where('task.status', '!=', 'cancelled')->distinct()->orderByDesc('source.offer_id')->pluck('source.offer_id');
+            ->where('task.status', 'success')->distinct()->orderByDesc('source.offer_id')->pluck('source.offer_id');
 
         $deleteOnArchive = $this->settings->get()['delete_on_archive'];
         foreach ($ids as $id) {
@@ -246,8 +239,15 @@ final class ProcessVkVideo
     private function transfer(stdClass $row, string $lease, string $token): array
     {
         $path = $this->path($row);
-        if (! is_file($path) && $row->confirm_until === null && $row->received_at === null) {
-            return $this->freshDownload();
+        if (! is_file($path) && $row->confirm_until === null && $row->received_at === null
+            && $row->video_id !== null && $row->upload_url !== null) {
+            // Адрес уже получен. Восстанавливаем файл без повторного video.save.
+            $download = $this->download($row, $lease);
+            if (isset($download['file_bytes']) && $download['file_bytes'] !== (int) $row->file_bytes) {
+                return $this->stop('review', 'assignment_or_source_changed');
+            }
+
+            return ['phase' => 'reserved', 'attempts' => $row->attempts] + $download;
         }
         if (! is_file($path) || filesize($path) !== (int) $row->file_bytes) {
             return $this->stop('review', 'reserved_file_missing');

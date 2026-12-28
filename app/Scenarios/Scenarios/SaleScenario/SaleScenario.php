@@ -2,7 +2,6 @@
 
 namespace App\Scenarios\Scenarios\SaleScenario;
 
-use App\Enums\PublicationTaskType;
 use App\Enums\ScenarioType;
 use App\Scenarios\Rules\ActiveStatusRule;
 use App\Scenarios\Rules\DealIsSaleRule;
@@ -24,19 +23,6 @@ class SaleScenario extends Scenario
             ActiveStatusRule::class,
             OfferHasPrice::class,
             DealIsSaleRule::class,
-        ];
-    }
-
-    public function tasks(): array
-    {
-        return [
-            PublicationTaskType::VK_UPLOAD_IMAGES,
-            PublicationTaskType::VK_POST,
-//            PublicationTaskType::VK_LIKE,
-            PublicationTaskType::VK_REPOST,
-            PublicationTaskType::VK_LOOP_STORY,
-            PublicationTaskType::VK_COMMENT,
-            PublicationTaskType::VK_CREATE_PRODUCT,
         ];
     }
 }

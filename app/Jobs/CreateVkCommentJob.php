@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
@@ -39,7 +38,6 @@ class CreateVkCommentJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher,
         CommentTextProvider $commentTextProvider): void
     {
@@ -107,7 +105,6 @@ class CreateVkCommentJob implements ShouldQueue
                 'post_id' => $post->id,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);

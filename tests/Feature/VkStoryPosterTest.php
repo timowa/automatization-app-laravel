@@ -33,11 +33,16 @@ it('paces calls to the VK API across service instances without reserving slots f
     $upload = new Request('POST', 'https://upload.example/picture');
     (new App\Services\Vk\VkRequestPacer)($upload);
     expect(cache()->has('vk:api:next'))->toBeFalse();
-    $start = hrtime(true);
+    $previous = null;
     foreach (range(1, 4) as $call) {
         expect((new App\Services\Vk\VkRequestPacer)($request))->toBe($request);
+        $next = cache()->get('vk:api:next');
+        expect($next)->toBeInt();
+        if ($previous !== null) {
+            expect($next - $previous)->toBeGreaterThanOrEqual(333_334);
+        }
+        $previous = $next;
     }
-    expect(hrtime(true) - $start)->toBeGreaterThanOrEqual(1_000_000_000);
 });
 
 function vkStoryMockService(array $responses, array &$requests): VkApiService
@@ -71,6 +76,9 @@ it('retries failed uploads with a fresh upload URL before saving exactly once', 
     };
 
     expect((new VkStoryPoster(0))->post($service, '1_2', $this->storyPhoto, $beforeSave))->toBe(['count' => 1]);
+    expect(Http::recorded()->map(fn ($pair) => $pair[0]->url())->all())->toBe([
+        'https://upload.example/first', 'https://upload.example/second', 'https://upload.example/third',
+    ]);
     expect(array_map(fn ($entry) => $entry['request']->getUri()->getPath(), $requests))->toBe([
         '/method/stories.getPhotoUploadServer',
         '/method/stories.getPhotoUploadServer',

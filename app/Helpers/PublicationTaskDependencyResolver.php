@@ -5,21 +5,15 @@ declare(strict_types=1);
 namespace App\Helpers;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
 use App\Models\PublicationTask;
 use App\Services\PublicationTaskErrorPresenter;
+use App\Services\Vk\Video\VkVideoSettings;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 final class PublicationTaskDependencyResolver
 {
-    public function release(int $completedTaskId): void
-    {
-        $parent = PublicationTask::find($completedTaskId);
-        if ($parent?->status === PublicationTaskStatus::SUCCESS) {
-            $this->reconcile($parent->publication_id, $completedTaskId);
-        }
-    }
-
     public function cancelBranch(PublicationTask $root, string $reason): void
     {
         DB::transaction(function () use ($root, $reason): void {
@@ -41,13 +35,13 @@ final class PublicationTaskDependencyResolver
         }, 3);
     }
 
-    public function reconcile(int $publicationId, ?int $parentId = null): void
+    public function reconcile(int $publicationId): void
     {
-        DB::transaction(function () use ($publicationId, $parentId): void {
+        DB::transaction(function () use ($publicationId): void {
             $tasks = PublicationTask::where('publication_id', $publicationId)
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             foreach ($tasks as $task) {
-                if (! $task->dependent_task_id || ($parentId !== null && $task->dependent_task_id !== $parentId)
+                if (! $task->dependent_task_id
                     || ! in_array($task->status, [PublicationTaskStatus::WAITING, PublicationTaskStatus::PENDING], true)) {
                     continue;
                 }
@@ -105,11 +99,17 @@ final class PublicationTaskDependencyResolver
             return 'Ожидает завершения остальных задач публикации';
         }
 
-        if ($includeVideoOrder && $task->type->uploadsVideo() && $tasks->contains(fn (PublicationTask $other): bool =>
-            $other->type->uploadsVideo() && $other->id < $task->id && in_array($other->status, [
-                PublicationTaskStatus::WAITING, PublicationTaskStatus::PENDING,
-                PublicationTaskStatus::QUEUED, PublicationTaskStatus::PROCESSING,
-            ], true))) {
+        if ($task->type === PublicationTaskType::VK_UPLOAD_VIDEO
+            && ! app(VkVideoSettings::class)->get()['upload_enabled']
+            && ! DB::table('vk_video_uploads')->where('id', $task->result['upload_id'] ?? null)
+                ->whereIn('phase', ['cleanup', 'complete', 'deleted'])->exists()) {
+            return 'Загрузка видео выключена';
+        }
+
+        if ($includeVideoOrder && $task->type->uploadsVideo() && $tasks->contains(fn (PublicationTask $other): bool => $other->type->uploadsVideo() && $other->id < $task->id && in_array($other->status, [
+            PublicationTaskStatus::WAITING, PublicationTaskStatus::PENDING,
+            PublicationTaskStatus::QUEUED, PublicationTaskStatus::PROCESSING,
+        ], true))) {
             return 'Ожидает завершения загрузки предыдущего видео';
         }
 

@@ -234,30 +234,6 @@ class WebhookScenarioTest extends TestCase
         $this->assertSame(ScenarioType::PRICE_CHANGED->value, $publication->scenario->value);
     }
 
-    public function test_sale_small_price_decrease_does_not_trigger_price_changed_scenario(): void
-    {
-        $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
-        $prevOffer = Offer::factory()->create([
-            'agent_id' => $agent->id,
-            'code' => '217-100',
-            'status' => OfferStatus::ACTIVE->value,
-            'price' => 1_000_000,
-            'deal' => Deal::SALE->value,
-        ]);
-        Publication::factory()->forOffer($prevOffer)->withScenario(ScenarioType::SALE)->create();
-
-        $response = $this->postJson('/offer', $this->payload([
-            'price' => 995_000,
-            'deal' => 'продажа',
-        ]));
-
-        $response->assertOk();
-        $offer = Offer::latest('id')->first();
-        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
-
-        $this->assertNull($publication);
-    }
-
     public function test_rent_offer_without_deposit_triggers_rent_scenario(): void
     {
         Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
@@ -353,24 +329,31 @@ class WebhookScenarioTest extends TestCase
         $this->assertSame(ScenarioType::PRICE_CHANGED->value, $publication->scenario->value);
     }
 
-    public function test_small_price_decrease_does_not_trigger_price_changed_scenario(): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('salePriceChanges')]
+    public function test_sale_price_threshold(int $price, ?ScenarioType $expected): void
     {
         $agent = Agent::factory()->has(VkUser::factory(), 'vkUser')->create(['phone' => '79953742476']);
-        $prevOffer = Offer::factory()->create([
-            'agent_id' => $agent->id,
-            'code' => '217-100',
-            'status' => OfferStatus::ACTIVE->value,
-            'price' => 1_000_000,
-        ]);
-        Publication::factory()->forOffer($prevOffer)->withScenario(ScenarioType::SALE)->create();
+        $previous = Offer::factory()->withAgent($agent->id)->withCode('217-100')
+            ->withDeal(Deal::SALE->value)->withPrice(1_000_000)->create();
+        Publication::factory()->forOffer($previous)->withScenario(ScenarioType::SALE)->create();
 
-        $response = $this->postJson('/offer', $this->payload(['price' => 995_000]));
+        $this->postJson('/offer', $this->payload(['price' => $price, 'deal' => 'продажа']))->assertOk();
+        $current = Offer::latest('id')->firstOrFail();
+        $this->assertNotSame($previous->id, $current->id);
+        $run = $current->publications()->where('channel', 'vk')->sole();
+        $this->assertSame($expected, $run->scenario);
+        $this->assertSame($expected === null ? 'skipped' : 'tasks', $run->state);
+        $this->assertSame($expected !== null, $run->tasks()->where('type', PublicationTaskType::VK_POST)->exists());
+    }
 
-        $response->assertOk();
-        $offer = Offer::latest('id')->first();
-        $publication = Publication::whereNotNull('scenario')->where('offer_id', $offer->id)->first();
-
-        $this->assertNull($publication);
+    public static function salePriceChanges(): array
+    {
+        return [
+            'decrease 9 999' => [990_001, null],
+            'decrease 10 000' => [990_000, ScenarioType::PRICE_CHANGED],
+            'decrease 10 001' => [989_999, ScenarioType::PRICE_CHANGED],
+            'increase' => [1_010_000, null],
+        ];
     }
 
     public function test_agent_change_triggers_agent_changed_scenario(): void

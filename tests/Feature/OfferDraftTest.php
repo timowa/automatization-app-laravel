@@ -123,7 +123,11 @@ it('keeps a late video in the duplicate snapshot without making another plan', f
     [$accepted, $duplicate] = Offer::orderBy('id')->get()->all();
     expect($accepted->images->sole()->type)->toBe('Интерьер')
         ->and($duplicate->skip_reason)->toBe(ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
-        ->and($duplicate->payload)->not->toHaveKey('video_sources');
+        ->and($duplicate->payload['photoReelDownloadUrl'])->toBe($video['photoReelDownloadUrl'])
+        ->and($duplicate->payload)->not->toHaveKey('video_sources')
+        ->and($duplicate->publications)->toBeEmpty()
+        ->and($accepted->publication->tasks()->where('type', PublicationTaskType::VK_POST)->count())->toBe(1);
+    Queue::assertPushed(UploadVkImagesJob::class, 1);
     $this->assertDatabaseCount('publications', 1);
 });
 
@@ -160,3 +164,29 @@ it('does not reuse a photo from a replaced VK account or an unconfirmed owner', 
     $photo = Offer::latest('id')->firstOrFail()->images->sole();
     expect($photo->media_id)->toBeNull()->and($photo->vk_owner_id)->toBeNull();
 })->with([[53002], [null]]);
+
+it('numbers valid photos in delivery order even with named and sparse keys', function (): void {
+    $this->postJson('/offer', ['offers' => [$this->item + ['photos' => [
+        'front' => ['url' => 'https://example.test/1.jpg'],
+        15 => ['url' => ''],
+        42 => ['url' => 'https://example.test/2.jpg'],
+    ]]]])->assertOk();
+    expect(Offer::sole()->images()->orderBy('id')->pluck('sort_order')->all())->toBe([0, 1]);
+});
+
+it('requeues photo preparation for a pending post with unverified legacy attachments', function (): void {
+    $this->postJson('/offer', ['offers' => [$this->item + ['photos' => [['url' => 'https://example.test/1.jpg']]]]])->assertOk();
+    $offer = Offer::sole();
+    $offer->images()->update(['media_id' => 123, 'vk_owner_id' => null]);
+    $post = $offer->publication->tasks()->where('type', PublicationTaskType::VK_POST)->sole();
+    $post->parentTask->update(['status' => 'success']);
+    $post->update(['status' => 'queued']);
+    $vk = new \App\Services\Vk\FakeVkApiService;
+    app()->instance(\App\Services\Vk\VkApiService::class, $vk);
+    app()->call([new CreateVkPostJob($post->id), 'handle']);
+
+    expect($post->fresh()->status->value)->toBe('waiting')
+        ->and($post->parentTask->fresh()->status->value)->toBe('queued');
+    Queue::assertPushed(UploadVkImagesJob::class, 2);
+    $this->assertDatabaseCount('vk_posts', 0);
+});

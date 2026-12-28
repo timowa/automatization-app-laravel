@@ -9,7 +9,6 @@ use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\StoryPublicationSkippedException;
 use App\Exceptions\VkStoryNotSavedException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Interfaces\VkStoriesTemplateInterface;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
@@ -50,7 +49,6 @@ class CreateVkStoriesJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -135,7 +133,6 @@ class CreateVkStoriesJob implements ShouldQueue
             ]);
 
             try {
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
             } catch (\Throwable $e) {
                 Log::channel($task->type->logChannel())->error($e->getMessage(), [

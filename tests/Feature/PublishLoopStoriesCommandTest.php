@@ -9,11 +9,11 @@ use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Services\Vk\FakeVkApiService;
 use App\Services\Vk\VkApiService;
+use App\Services\Vk\VkImageAttempts;
 use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
-use App\Services\Vk\VkImageAttempts;
 use Tests\TestCase;
 
 class PublishLoopStoriesCommandTest extends TestCase
@@ -24,20 +24,16 @@ class PublishLoopStoriesCommandTest extends TestCase
     {
         parent::setUp();
 
+        $this->freezeSecond();
         Storage::fake('vk-loop-stories');
         $this->app->instance(VkImageAttempts::class, new VkImageAttempts(0));
     }
 
     public function test_command_publishes_only_stale_active_loop_stories(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $offer = Offer::factory()->create();
         VkUser::factory()->create(['agent_id' => $offer->agent_id]);
-        $post = VkWallPost::factory()->forOffer($offer->id)->create();
+        VkWallPost::factory()->forOffer($offer->id)->create();
 
         $fresh = VkLoopStory::factory()->create([
             'offer_id' => $offer->id,
@@ -56,13 +52,14 @@ class PublishLoopStoriesCommandTest extends TestCase
             'last_published_at' => Carbon::now()->subDays(5),
         ]);
         VkUser::factory()->create(['agent_id' => $staleOffer->agent_id]);
-        VkWallPost::factory()->forOffer($staleOffer->id)->create();
+        $stalePost = VkWallPost::factory()->forOffer($staleOffer->id)->create();
         OfferImage::factory()->create([
             'offer_id' => $staleOffer->id,
             'original_url' => base_path('storage/app/assets/images/vkstory.png'),
         ]);
 
-        $inactive = VkLoopStory::factory()->inactive()->create();
+        $inactive = VkLoopStory::factory()->inactive()->create(['last_published_at' => now()->subDays(5)]);
+        $before = $inactive->fresh()->getAttributes();
 
         $vkApi = new FakeVkApiService;
         $vkApi->storiesPostResponse = ['count' => 1];
@@ -76,7 +73,9 @@ class PublishLoopStoriesCommandTest extends TestCase
 
         $this->assertNotNull($stale->last_published_at);
         $this->assertTrue($stale->last_published_at->greaterThan(Carbon::now()->subMinute()));
-        $this->assertNotEmpty(array_filter($vkApi->calls, fn (array $call): bool => $call['method'] === 'storiesPost'));
+        $this->assertSame([$stalePost->getFullId()], collect($vkApi->calls)->where('method', 'storiesPost')->pluck('post_id')->all());
+        $this->assertSame($before, $inactive->fresh()->getAttributes());
+        $this->assertTrue($fresh->last_published_at->equalTo(now()->subDay()));
 
         $freshLastPublished = $fresh->last_published_at;
         $this->assertNotNull($freshLastPublished);
@@ -145,13 +144,8 @@ class PublishLoopStoriesCommandTest extends TestCase
         $this->assertSame('0 10 * * *', $events[0]->expression);
     }
 
-    public function test_command_retries_connection_timeout_and_keeps_story_due(): void
+    public function test_command_retries_connection_timeout_and_defers_until_tomorrow_at_ten(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $offer = Offer::factory()->create();
         VkUser::factory()->create(['agent_id' => $offer->agent_id]);
         VkWallPost::factory()->forOffer($offer->id)->create();
@@ -184,15 +178,11 @@ class PublishLoopStoriesCommandTest extends TestCase
             fn (array $call): bool => $call['method'] === 'storiesPost',
         ));
         $this->assertCount(5, $calls);
+        $this->assertTrue($story->next_attempt_at->equalTo(now()->addDay()->setTime(10, 0)));
     }
 
     public function test_command_stops_loop_when_photo_link_is_dead(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $offer = Offer::factory()->create();
         VkUser::factory()->create(['agent_id' => $offer->agent_id]);
         VkWallPost::factory()->forOffer($offer->id)->create();

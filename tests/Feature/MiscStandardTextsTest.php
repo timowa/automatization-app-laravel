@@ -65,13 +65,18 @@ class MiscStandardTextsTest extends TestCase
         $settings = ['upload_enabled' => '1', 'delete_on_archive' => '1'];
 
         $this->put('/misc/video', $settings)->assertRedirect();
-        $this->withSession(['is_admin' => true])->put('/misc/video', $settings)
-            ->assertRedirect('/misc?tab=video');
+        $this->assertDatabaseCount('vk_video_settings', 0);
+        $this->withSession(['is_admin' => true]);
+        foreach ([[1, 0], [0, 1], [1, 1], [0, 0]] as [$upload, $delete]) {
+            $this->put('/misc/video', ['upload_enabled' => (string) $upload, 'delete_on_archive' => (string) $delete])
+                ->assertRedirect('/misc?tab=video')->assertSessionHasNoErrors();
+            $this->assertDatabaseCount('vk_video_settings', 1);
+            $this->assertDatabaseHas('vk_video_settings', ['upload_enabled' => $upload, 'delete_on_archive' => $delete]);
+        }
         $this->get('/misc?tab=video')->assertOk()
             ->assertSee('Загружать видео в профиль ВКонтакте')
             ->assertDontSee('Добавлять видео к посту после успешной загрузки')
             ->assertSee('Удалять видео после архивации объекта');
-        $this->assertDatabaseHas('vk_video_settings', ['upload_enabled' => true, 'delete_on_archive' => true]);
     }
 
     public function test_misc_page_requires_admin_and_shows_tabs(): void
