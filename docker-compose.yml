@@ -1,5 +1,6 @@
 services:
   app:
+    image: automatization-app-laravel-app
     build:
       context: .
       dockerfile: Dockerfile

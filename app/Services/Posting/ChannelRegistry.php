@@ -14,7 +14,21 @@ final class ChannelRegistry
         return config('posting.channels', []);
     }
 
-    public function handler(string $channel): ?ChannelHandler
+    public function planner(string $channel): PublicationPlanner
+    {
+        $planner = $this->definitions()[$channel]['planner'] ?? null;
+        if ($planner !== null) {
+            return app($planner);
+        }
+        $handler = $this->handler($channel);
+        if (! $handler instanceof ChannelHandler) {
+            throw new \LogicException('Для канала не настроено планирование.');
+        }
+
+        return new HandlerPlanner($channel, $handler, app(PublicationHistory::class));
+    }
+
+    public function handler(string $channel): ?ChannelSender
     {
         $handler = $this->definitions()[$channel]['handler'] ?? null;
 
@@ -27,11 +41,11 @@ final class ChannelRegistry
             return false;
         }
 
-        return match ($channel) {
-            'vk' => $agent->vkUser()->exists(),
-            'ok' => $agent->okAccount()->exists(),
-            default => $this->handler($channel)?->connected($agent) ?? false,
-        };
+        $relation = $this->definitions()[$channel]['account_relation'] ?? null;
+
+        return $relation === null
+            ? ($this->handler($channel)?->connected($agent) ?? false)
+            : $agent->{$relation}()->exists();
     }
 
     public function allowed(string $channel, ?Agent $agent): bool
@@ -70,7 +84,7 @@ final class ChannelRegistry
             return 'Аккаунт не подключён';
         }
 
-        if ($channel !== 'vk' && $this->handler($channel) === null) {
+        if (! isset($this->definitions()[$channel]['planner']) && $this->handler($channel) === null) {
             return 'Публикация пока недоступна';
         }
 

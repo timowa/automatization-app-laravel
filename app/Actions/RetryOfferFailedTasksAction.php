@@ -5,22 +5,21 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\Enums\PublicationTaskStatus;
-use App\Helpers\JobResolver;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
+use App\Scenarios\TaskDispatcher;
 use App\Services\OfferHealthStatusResolver;
-use App\Services\Posting\PostingTaskGate;
-use Illuminate\Support\Facades\Bus;
+use DomainException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class RetryOfferFailedTasksAction
 {
     public function __construct(
-        private readonly JobResolver $jobResolver,
+        private readonly RetryPublicationTask $retry,
         private readonly OfferHealthStatusResolver $healthStatusResolver,
-        private readonly PostingTaskGate $gate,
+        private readonly TaskDispatcher $dispatcher,
     ) {}
 
     public function retryPreparation(Publication $publication): void
@@ -53,26 +52,24 @@ final class RetryOfferFailedTasksAction
 
         $retried = 0;
         $reason = null;
+        $videoPublications = [];
         foreach ($failedTasks as $task) {
-            $retried += DB::transaction(function () use ($task, &$reason): int {
-                $locked = PublicationTask::lockForUpdate()->findOrFail($task->id);
-                if ($locked->status !== PublicationTaskStatus::FAILED) {
-                    return 0;
+            try {
+                $scheduled = $this->retry->execute($task->id, batch: true);
+            } catch (DomainException $error) {
+                $reason = $error->getMessage();
+
+                continue;
+            }
+            if ($scheduled !== null) {
+                $retried++;
+                if ($scheduled->type->uploadsVideo()) {
+                    $videoPublications[$scheduled->publication_id] = $scheduled->publication_id;
                 }
-
-                $blocked = $this->gate->reason($locked);
-                if ($blocked !== null) {
-                    $reason = $blocked;
-
-                    return 0;
-                }
-
-                $locked->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
-                $job = $this->jobResolver->resolve($locked->type);
-                Bus::dispatch((new $job($locked->id))->beforeCommit());
-
-                return 1;
-            });
+            }
+        }
+        foreach ($videoPublications as $publicationId) {
+            $this->dispatcher->dispatch($publicationId);
         }
         if ($retried === 0) {
             throw new RuntimeException($reason ?? 'Нет задач с ошибкой');

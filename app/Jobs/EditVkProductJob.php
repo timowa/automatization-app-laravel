@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Offer;
 use App\Models\PublicationTask;
@@ -41,7 +40,6 @@ class EditVkProductJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -85,10 +83,9 @@ class EditVkProductJob implements ShouldQueue
 
             if ($products->isEmpty()) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
-                Log::channel('job')->info('Товары по офферу не редактировались: товаров нет', [
+                Log::channel('job')->info('VK: Товары по офферу не редактировались: товаров нет', [
                     'offer' => $offer->code,
                 ]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -101,15 +98,14 @@ class EditVkProductJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
-            Log::channel('job')->info('Товары по офферу отредактированы', [
+            Log::channel('job')->info('VK: Товары по офферу отредактированы', [
                 'offer' => $offer->code,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('job')->warning('Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
@@ -121,14 +117,14 @@ class EditVkProductJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка редактирования товаров по офферу', ['task_id' => $this->taskId]);
         }
     }
 

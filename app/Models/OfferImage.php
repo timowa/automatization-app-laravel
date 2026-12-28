@@ -22,12 +22,16 @@ class OfferImage extends Model
         'offer_id',
         'original_url',
         'media_id',
+        'vk_owner_id',
+        'type',
+        'vk_failed_task_id',
         'vk_save_pending',
         'sort_order',
     ];
 
     protected $casts = [
         'media_id' => 'integer',
+        'vk_owner_id' => 'integer',
         'vk_save_pending' => 'boolean',
         'sort_order' => 'integer',
     ];

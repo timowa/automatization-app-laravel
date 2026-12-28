@@ -29,7 +29,7 @@ class NotifyChangelogCommand extends Command
         $version = $releases[0]['version'];
 
         if ($this->lastNotifiedVersion() === $version) {
-            Log::channel('job')->info('Уведомление о версии '.$version.' не отправлено: версия не изменилась');
+            Log::channel('job')->info('VK: Уведомление о версии '.$version.' не отправлено: версия не изменилась');
             $this->info('Версия не изменилась, уведомление не отправлено');
 
             return self::SUCCESS;
@@ -41,14 +41,14 @@ class NotifyChangelogCommand extends Command
             $vkApi->sendTechMessage($text);
         } catch (\Throwable $e) {
             Log::channel('vk-notifications')->error($e->getMessage(), ['exception' => $e]);
-            Log::channel('job')->warning('Ошибка отправки уведомления о версии');
+            Log::channel('job')->warning('VK: Ошибка отправки уведомления о версии');
             $this->error('Не удалось отправить уведомление о версии');
 
             return self::SUCCESS;
         }
 
         $this->rememberNotifiedVersion($version);
-        Log::channel('job')->info('Уведомление о версии '.$version.' отправлено');
+        Log::channel('job')->info('VK: Уведомление о версии '.$version.' отправлено');
         $this->info('Уведомление о версии отправлено');
 
         return self::SUCCESS;

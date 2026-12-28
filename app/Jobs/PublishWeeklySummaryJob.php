@@ -43,7 +43,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
         /** @var VkUser|null $vkUser */
         $vkUser = $agent->vkUser;
         if (! $vkUser || $vkUser->getToken() === '') {
-            Log::channel('job')->warning('Токен недоступен для еженедельной сводки', [
+            Log::channel('job')->warning('VK: Токен недоступен для еженедельной сводки', [
                 'agent_id' => $this->agentId,
             ]);
 
@@ -79,7 +79,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
         try {
             $message = $llmGenerator->generate($agent, $from, $to, $activeSale, $activeRent, $completedSold, $completedRented);
         } catch (\Throwable $e) {
-            Log::channel('job')->warning('Ошибка LLM генерации еженедельной сводки', [
+            Log::channel('job')->warning('VK: Ошибка LLM генерации еженедельной сводки', [
                 'agent_id' => $agent->id,
             ]);
             Log::channel('llm')->error($e->getMessage(), [
@@ -111,7 +111,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
 
             $result = $vkApi->wallPost((int) $vkUser->vk_user_id, $message, $attachments);
 
-            Log::channel('job')->info('Еженедельная сводка опубликована', [
+            Log::channel('job')->info('VK: Еженедельная сводка опубликована', [
                 'agent_id' => $agent->id,
                 'active_sale' => $activeSale,
                 'active_rent' => $activeRent,
@@ -120,13 +120,13 @@ class PublishWeeklySummaryJob implements ShouldQueue
             ]);
 
             if (empty($result['post_id'])) {
-                Log::channel('job')->warning('Еженедельная сводка не содержит post_id', [
+                Log::channel('job')->warning('VK: Еженедельная сводка не содержит post_id', [
                     'agent_id' => $agent->id,
                     'response' => json_encode($result, JSON_UNESCAPED_UNICODE),
                 ]);
             }
         } catch (VKApiException $e) {
-            Log::channel('job')->warning('Ошибка публикации еженедельной сводки', [
+            Log::channel('job')->warning('VK: Ошибка публикации еженедельной сводки', [
                 'agent_id' => $agent->id,
             ]);
             Log::channel('vk')->error($e->getMessage(), [
@@ -134,7 +134,7 @@ class PublishWeeklySummaryJob implements ShouldQueue
                 'agent_id' => $agent->id,
             ]);
         } catch (\Throwable $e) {
-            Log::channel('job')->warning('Ошибка публикации еженедельной сводки', [
+            Log::channel('job')->warning('VK: Ошибка публикации еженедельной сводки', [
                 'agent_id' => $agent->id,
             ]);
             Log::channel('vk')->error($e->getMessage(), [

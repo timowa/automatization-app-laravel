@@ -87,7 +87,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
         }
 
         if ($skippedIds !== []) {
-            Log::channel('job')->warning('Автоприветствие: в задаче заявки разных агентов, обработан только первый', [
+            Log::channel('job')->warning('VK: Автоприветствие: в задаче заявки разных агентов, обработан только первый', [
                 'agent_id' => $agentId,
                 'skipped_friend_request_ids' => $skippedIds,
             ]);
@@ -103,7 +103,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
     private function prepareRequest(AgentVkFriendRequest $request): bool
     {
         if ($request->message_id !== null) {
-            Log::channel('job')->info('Автоприветствие пропущено: сообщение уже отмечено', [
+            Log::channel('job')->info('VK: Автоприветствие пропущено: сообщение уже отмечено', [
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
                 'message_id' => $request->message_id,
@@ -114,7 +114,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
 
         $agent = $request->agent()->with(['setting.welcomeCard', 'vkUser'])->first();
         if ($agent === null) {
-            Log::channel('job')->warning('Автоприветствие пропущено: агент не найден', [
+            Log::channel('job')->warning('VK: Автоприветствие пропущено: агент не найден', [
                 'friend_request_id' => $request->id,
             ]);
 
@@ -123,7 +123,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
 
         $setting = $agent->setting;
         if ($setting === null || ! $setting->friend_request_welcome_enabled) {
-            Log::channel('job')->info('Автоприветствие пропущено: настройка выключена', [
+            Log::channel('job')->info('VK: Автоприветствие пропущено: настройка выключена', [
                 'agent_id' => $agent->id,
                 'user_id' => $request->user_id,
             ]);
@@ -133,7 +133,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
 
         $vkUser = $agent->vkUser;
         if ($vkUser === null || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-            Log::channel('job')->warning('Автоприветствие пропущено: токен недоступен', [
+            Log::channel('job')->warning('VK: Автоприветствие пропущено: токен недоступен', [
                 'agent_id' => $agent->id,
                 'user_id' => $request->user_id,
             ]);
@@ -221,7 +221,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
         }
 
         $ids = array_map(fn (AgentVkFriendRequest $request): int => (int) $request->id, $requests);
-        Log::channel('job')->warning('Ошибка автоприветствия: нет отчёта по заявкам', [
+        Log::channel('job')->warning('VK: Ошибка автоприветствия: нет отчёта по заявкам', [
             'agent_id' => $requests[0]->agent_id,
             'friend_request_ids' => $ids,
         ]);
@@ -238,7 +238,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
         $request->message_id = AgentVkFriendRequest::AGENT_ALREADY_MESSAGED_SENTINEL;
         $request->save();
 
-        Log::channel('job')->warning('Автоприветствие не отправлено', [
+        Log::channel('job')->warning('VK: Автоприветствие не отправлено', [
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,
@@ -254,7 +254,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
         $setting = $request->agent?->setting;
         $template = FriendRequestWelcomeText::resolveTemplate($setting);
         if ($template === null || trim($template) === '') {
-            Log::channel('job')->warning('Автоприветствие не отправлено: нет текста', [
+            Log::channel('job')->warning('VK: Автоприветствие не отправлено: нет текста', [
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
             ]);
@@ -314,7 +314,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 ]);
 
             if ($updated === 0) {
-                Log::channel('job')->warning('Автоприветствие: запись уже обработана другим процессом', [
+                Log::channel('job')->warning('VK: Автоприветствие: запись уже обработана другим процессом', [
                     'friend_request_id' => $request->id,
                     'agent_id' => $request->agent_id,
                     'user_id' => $request->user_id,
@@ -323,7 +323,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 return;
             }
 
-            Log::channel('job')->info('Автоприветствие на заявку в друзья отправлено', [
+            Log::channel('job')->info('VK: Автоприветствие на заявку в друзья отправлено', [
                 'friend_request_id' => $request->id,
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
@@ -360,7 +360,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 'updated_at' => now(),
             ]);
 
-        Log::channel('job')->warning('Ошибка автоприветствия на заявку в друзья', [
+        Log::channel('job')->warning('VK: Ошибка автоприветствия на заявку в друзья', [
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,
@@ -389,7 +389,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                     'updated_at' => now(),
                 ]);
 
-            Log::channel('job')->warning('Автоприветствие не отправлено: постоянный отказ ВКонтакте', [
+            Log::channel('job')->warning('VK: Автоприветствие не отправлено: постоянный отказ ВКонтакте', [
                 'friend_request_id' => $request->id,
                 'agent_id' => $request->agent_id,
                 'user_id' => $request->user_id,
@@ -412,7 +412,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        Log::channel('job')->warning('Ошибка автоприветствия на заявку в друзья', [
+        Log::channel('job')->warning('VK: Ошибка автоприветствия на заявку в друзья', [
             'friend_request_id' => $request->id,
             'agent_id' => $request->agent_id,
             'user_id' => $request->user_id,

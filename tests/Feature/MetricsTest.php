@@ -10,7 +10,6 @@ use App\Models\Agent;
 use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
-use App\Services\Monitoring\PublicationObserver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -23,17 +22,24 @@ final class MetricsTest extends TestCase
 
     private string $path;
 
+    public function createApplication()
+    {
+        $old = [$_SERVER['METRICS_TOKEN'] ?? null, $_ENV['METRICS_TOKEN'] ?? null];
+        $_SERVER['METRICS_TOKEN'] = $_ENV['METRICS_TOKEN'] = 'metrics-secret';
+        try {
+            return parent::createApplication();
+        } finally {
+            [$_SERVER['METRICS_TOKEN'], $_ENV['METRICS_TOKEN']] = $old;
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->path = storage_path('framework/testing/metrics-'.bin2hex(random_bytes(6)));
         File::ensureDirectoryExists($this->path);
-        if (! is_string(config('metrics.token')) || trim(config('metrics.token')) === '') {
-            PublicationObserver::register();
-        }
         config([
             'app.api_key' => 'webhook-secret',
-            'metrics.token' => 'metrics-secret',
             'metrics.stuck_seconds' => 600,
             'metrics.counters' => $this->path.'/counters.json',
             'logging.channels.monitoring.driver' => 'single',
@@ -56,9 +62,9 @@ final class MetricsTest extends TestCase
             ->assertOk()->assertHeaderMissing('Set-Cookie')
             ->assertHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
             ->assertSee('vk19_storage_size_bytes', false)
-            ->assertSee('vk19_collector_up{collector="server"} 1', false)
-            ->assertSee('vk19_queue_oldest_ready_seconds 0', false)
-            ->assertSee('vk19_webhook_duplicate_ratio 0', false);
+            ->assertSee('vk19_collector_up{collector="server"} 1'."\n", false)
+            ->assertSee('vk19_queue_oldest_ready_seconds 0'."\n", false)
+            ->assertSee('vk19_webhook_duplicate_ratio 0'."\n", false);
         config(['metrics.token' => '']);
         $this->get('/metriks')->assertNotFound();
         $this->postJson('/offer', [])->assertUnauthorized();
@@ -123,7 +129,7 @@ final class MetricsTest extends TestCase
             $this->assertStringContainsString("vk19_$sample\n", $text);
         }
         foreach (PublicationTaskStatus::cases() as $status) {
-            $this->assertStringContainsString('vk19_publication_tasks{type="vk_post",status="'.$status->value.'"} 1', $text);
+            $this->assertStringContainsString('vk19_publication_tasks{type="vk_post",status="'.$status->value.'"} 1'."\n", $text);
         }
     }
 
@@ -141,11 +147,11 @@ final class MetricsTest extends TestCase
         Publication::factory()->create(['state' => 'skipped']);
         Publication::factory()->create(['state' => 'planning_failed']);
         $this->withToken('metrics-secret')->get('/metriks')->assertOk()
-            ->assertSee('vk19_publications{outcome="complete"} 1', false)
-            ->assertSee('vk19_publications{outcome="incomplete"} 3', false)
-            ->assertSee('vk19_publications{outcome="legacy"} 1', false)
-            ->assertSee('vk19_publications{outcome="skipped"} 1', false)
-            ->assertSee('vk19_publications{outcome="cancelled"} 1', false);
+            ->assertSee('vk19_publications{outcome="complete"} 1'."\n", false)
+            ->assertSee('vk19_publications{outcome="incomplete"} 3'."\n", false)
+            ->assertSee('vk19_publications{outcome="legacy"} 1'."\n", false)
+            ->assertSee('vk19_publications{outcome="skipped"} 1'."\n", false)
+            ->assertSee('vk19_publications{outcome="cancelled"} 1'."\n", false);
     }
 
     public function test_webhook_journal_links_requests_and_results_without_exporting_private_fields(): void
@@ -191,10 +197,10 @@ final class MetricsTest extends TestCase
         }
         $this->assertSame('Кызыл', $offers[0]['city']);
         $text = $this->withToken('metrics-secret')->get('/metriks')->assertOk()->getContent();
-        $this->assertStringContainsString('vk19_webhook_requests_total{class="4xx"} 2', $text);
-        $this->assertStringContainsString('vk19_webhook_requests_total{class="2xx"} 1', $text);
-        $this->assertStringContainsString('vk19_webhook_offers_total{result="duplicate"} 1', $text);
-        $this->assertStringContainsString('vk19_webhook_duplicate_ratio 0.5', $text);
+        $this->assertStringContainsString('vk19_webhook_requests_total{class="4xx"} 2'."\n", $text);
+        $this->assertStringContainsString('vk19_webhook_requests_total{class="2xx"} 1'."\n", $text);
+        $this->assertStringContainsString('vk19_webhook_offers_total{result="duplicate"} 1'."\n", $text);
+        $this->assertStringContainsString('vk19_webhook_duplicate_ratio 0.5'."\n", $text);
         foreach (['private-', '79953742476', 'webhook-secret', 'metrics-secret'] as $secret) {
             $this->assertStringNotContainsString($secret, $log.$text);
         }
@@ -214,9 +220,10 @@ final class MetricsTest extends TestCase
             'location' => ['city' => 'Кызыл', 'address' => 'ул. Калинина, 24'],
         ]]])->assertOk();
         $this->assertStringContainsString('"result":"draft"', File::get($this->path.'/events.log'));
-        $this->withToken('metrics-secret')->get('/metriks')->assertOk()
-            ->assertSee('vk19_webhook_offers_total{result="draft"} 1', false)
-            ->assertSee('vk19_webhook_duplicate_ratio 0.333', false);
+        $text = $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+            ->assertSee('vk19_webhook_offers_total{result="draft"} 1'."\n", false)->getContent();
+        $this->assertSame(1, preg_match('/^vk19_webhook_duplicate_ratio ([0-9.]+)$/m', $text, $match));
+        $this->assertEqualsWithDelta(1 / 3, (float) $match[1], 0.000001);
     }
 
     public function test_broken_collectors_do_not_break_webhook_or_hide_other_metrics(): void
@@ -234,9 +241,9 @@ final class MetricsTest extends TestCase
         $this->assertDatabaseCount('publications', 0);
         $this->assertStringContainsString('"result":"skipped"', File::get($this->path.'/events.log'));
         $this->withToken('metrics-secret')->get('/metriks')->assertOk()
-            ->assertSee('vk19_collector_up{collector="queue"} 0', false)
-            ->assertSee('vk19_collector_up{collector="webhooks"} 0', false)
-            ->assertSee('vk19_collector_up{collector="tasks"} 1', false)
+            ->assertSee('vk19_collector_up{collector="queue"} 0'."\n", false)
+            ->assertSee('vk19_collector_up{collector="webhooks"} 0'."\n", false)
+            ->assertSee('vk19_collector_up{collector="tasks"} 1'."\n", false)
             ->assertSee('vk19_storage_free_bytes', false)
             ->assertDontSee('missing_queue')->assertDontSee('SQLSTATE');
     }

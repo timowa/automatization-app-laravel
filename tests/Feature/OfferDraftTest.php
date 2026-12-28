@@ -88,6 +88,7 @@ it('recognizes video-only offers after an empty draft', function (array $media):
     expect($offer->is_draft)->toBeFalse()->and($offer->publication->scenario)->toBe(ScenarioType::SALE)
         ->and($offer->publication->tasks()->orderBy('id')->get()->pluck('type')->all())->toBe([
             PublicationTaskType::VK_POST, PublicationTaskType::VK_REPOST, PublicationTaskType::VK_COMMENT,
+            PublicationTaskType::VK_CHECK_VIDEOS,
         ])
         ->and($offer->payload['videos'])->toBe(['https://example.test/clip.mp4']);
     Queue::assertPushed(CreateVkPostJob::class, 1);
@@ -112,4 +113,80 @@ it('does not delay a withdrawal without media after a real publication', functio
     $offer = Offer::latest('id')->firstOrFail();
     expect($offer->is_draft)->toBeFalse()->and($offer->posting_previous_offer_id)->toBe(Offer::min('id'));
     Event::assertDispatched(OfferCreatedEvent::class, fn ($event) => $event->newOfferId === $offer->id);
+});
+
+it('keeps a late video in the duplicate snapshot without making another plan', function (): void {
+    $photo = $this->item + ['photos' => [['url' => 'https://example.test/1.jpg', 'type' => 'Интерьер']]];
+    $video = $photo + ['photoReelDownloadUrl' => 'https://example.test/clip.mp4'];
+    $this->postJson('/offer', ['offers' => [$photo, $video]])->assertOk();
+
+    [$accepted, $duplicate] = Offer::orderBy('id')->get()->all();
+    expect($accepted->images->sole()->type)->toBe('Интерьер')
+        ->and($duplicate->skip_reason)->toBe(ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
+        ->and($duplicate->payload['photoReelDownloadUrl'])->toBe($video['photoReelDownloadUrl'])
+        ->and($duplicate->payload)->not->toHaveKey('video_sources')
+        ->and($duplicate->publications)->toBeEmpty()
+        ->and($accepted->publication->tasks()->where('type', PublicationTaskType::VK_POST)->count())->toBe(1);
+    Queue::assertPushed(UploadVkImagesJob::class, 1);
+    $this->assertDatabaseCount('publications', 1);
+});
+
+it('preserves one flat video URL and the six separate source occurrences', function (): void {
+    $url = 'https://example.test/clip.mp4?signature=test';
+    $sources = array_fill_keys([
+        'clipDownloadUrl', 'horizontalVideoDownloadUrl', 'originalReelDownloadUrl',
+        'originalOverviewDownloadUrl', 'photoReelDownloadUrl',
+    ], $url);
+    $sources['panoramaReels'] = [['title' => 'Обзор', 'downloadUrl' => $url]];
+
+    $this->postJson('/offer', ['offers' => [$this->item + $sources]])->assertOk();
+
+    $payload = Offer::sole()->payload;
+    expect($payload['videos'])->toBe([$url])
+        ->and(array_column($payload['video_sources'], 'field'))->toBe(array_keys($sources))
+        ->and($payload['video_sources'][5])->toBe([
+            'url' => $url, 'field' => 'panoramaReels', 'index' => 0, 'key' => 'downloadUrl', 'title' => 'Обзор',
+        ]);
+});
+
+it('does not reuse a photo from a replaced VK account or an unconfirmed owner', function (?int $ownerId): void {
+    $agent = Agent::where('phone', ltrim($this->item['agent']['phone'], '+'))->firstOrFail();
+    $agent->vkUser->update(['vk_user_id' => 53002]);
+    $url = 'https://example.test/1.jpg';
+    $request = $this->item + ['photos' => [['url' => $url]]];
+    $this->postJson('/offer', ['offers' => [$request]])->assertOk();
+    Offer::sole()->images->sole()->update(['media_id' => 123, 'vk_owner_id' => $ownerId]);
+
+    $agent->vkUser->update(['vk_user_id' => 53003]);
+    $request['price'] -= 20000;
+    $this->postJson('/offer', ['offers' => [$request]])->assertOk();
+
+    $photo = Offer::latest('id')->firstOrFail()->images->sole();
+    expect($photo->media_id)->toBeNull()->and($photo->vk_owner_id)->toBeNull();
+})->with([[53002], [null]]);
+
+it('numbers valid photos in delivery order even with named and sparse keys', function (): void {
+    $this->postJson('/offer', ['offers' => [$this->item + ['photos' => [
+        'front' => ['url' => 'https://example.test/1.jpg'],
+        15 => ['url' => ''],
+        42 => ['url' => 'https://example.test/2.jpg'],
+    ]]]])->assertOk();
+    expect(Offer::sole()->images()->orderBy('id')->pluck('sort_order')->all())->toBe([0, 1]);
+});
+
+it('requeues photo preparation for a pending post with unverified legacy attachments', function (): void {
+    $this->postJson('/offer', ['offers' => [$this->item + ['photos' => [['url' => 'https://example.test/1.jpg']]]]])->assertOk();
+    $offer = Offer::sole();
+    $offer->images()->update(['media_id' => 123, 'vk_owner_id' => null]);
+    $post = $offer->publication->tasks()->where('type', PublicationTaskType::VK_POST)->sole();
+    $post->parentTask->update(['status' => 'success']);
+    $post->update(['status' => 'queued']);
+    $vk = new \App\Services\Vk\FakeVkApiService;
+    app()->instance(\App\Services\Vk\VkApiService::class, $vk);
+    app()->call([new CreateVkPostJob($post->id), 'handle']);
+
+    expect($post->fresh()->status->value)->toBe('waiting')
+        ->and($post->parentTask->fresh()->status->value)->toBe('queued');
+    Queue::assertPushed(UploadVkImagesJob::class, 2);
+    $this->assertDatabaseCount('vk_posts', 0);
 });

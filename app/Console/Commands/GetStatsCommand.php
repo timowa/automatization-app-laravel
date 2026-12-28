@@ -125,7 +125,7 @@ class GetStatsCommand extends Command
 
 
         $logger->info('Процесс сбора статистики завершен. Вставлено ' . count($data) . ' записей');
-        $jobLogger->info('Статистика собрана. Вставлено записей: ' . count($data));
+        $jobLogger->info('VK: Статистика собрана. Вставлено записей: ' . count($data));
 
         $this->info('Статистика собрана');
         return self::SUCCESS;

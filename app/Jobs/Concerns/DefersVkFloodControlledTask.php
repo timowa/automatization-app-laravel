@@ -28,7 +28,7 @@ trait DefersVkFloodControlledTask
             'attempt' => $this->floodAttempt + 1,
             'exception' => $e,
         ]);
-        Log::channel('job')->warning('Задача отложена: ВКонтакте просит подождать', [
+        Log::channel('job')->warning('VK: '.$task->type->label().' — выполнение отложено', [
             'task_id' => $task->id,
             'attempt' => $this->floodAttempt + 1,
         ]);

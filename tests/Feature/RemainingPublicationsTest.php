@@ -271,7 +271,7 @@ it('refuses changed photos both in the product worker and in the scheduled story
 it('blocks unknown OK receipts and accepts only a matching confirmed external post', function (): void {
     RemainingBatch::seed(81);
     $offer = Offer::find(170);
-    $cache = Cache::build(['driver' => 'file', 'path' => storage_path('app/ok-publication-receipts')]);
+    $cache = Cache::build(['driver' => 'file', 'path' => config('services.ok.receipt_path')]);
     $key = hash('sha256', 'publication-task:433|'.$offer->code.'|'.$offer->created_at->toISOString());
     $args = ['--publication' => 81, '--profile' => '1052', '--post' => 'send', '--moment' => 'skip'];
     try {

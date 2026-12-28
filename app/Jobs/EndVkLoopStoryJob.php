@@ -99,13 +99,13 @@ class EndVkLoopStoryJob implements ShouldQueue
                 'task_id' => $this->taskId,
                 'failure' => $e::class,
             ]);
-            Log::channel('job')->warning('Ошибка остановки циклической истории', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка остановки циклической истории', ['task_id' => $this->taskId]);
 
             return;
         }
 
         if ($stopped) {
-            Log::channel('job')->info('Циклические истории остановлены', [
+            Log::channel('job')->info('VK: Циклические истории остановлены', [
                 'offer_id' => $offer->id,
                 'code' => $offer->code,
             ]);

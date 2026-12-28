@@ -8,6 +8,8 @@ enum PublicationTaskType: string
 {
     case VK_UPLOAD_IMAGES = 'vk_upload_images';
     case VK_POST = 'vk_post';
+    case VK_CHECK_VIDEOS = 'vk_check_videos';
+    case VK_UPLOAD_VIDEO = 'vk_upload_video';
     case VK_LIKE = 'vk_like';
     case VK_COMMENT = 'vk_comment';
     case VK_STORY = 'vk_story';
@@ -16,19 +18,34 @@ enum PublicationTaskType: string
     case VK_REPOST = 'vk_repost';
     case VK_CREATE_PRODUCT = 'vk_create_product';
     case VK_EDIT_PRODUCT = 'vk_edit_product';
+    case VK_DELETE_ARCHIVE_VIDEO = 'vk_delete_archive_video';
     case VK_ARCHIVE_PRODUCT = 'vk_archive_product';
 
     case OK_POST = 'ok_post';
+    case OK_CHECK_VIDEOS = 'ok_check_videos';
+    case OK_UPLOAD_VIDEO = 'ok_upload_video';
     case OK_MOMENT = 'ok_moment';
     case OK_REPOST = 'ok_repost';
     case OK_PRODUCT = 'ok_product';
     case OK_CLOSE_PRODUCT = 'ok_close_product';
     case CHANNEL_ACTION = 'channel_action';
 
+    public function checksVideos(): bool
+    {
+        return in_array($this, [self::VK_CHECK_VIDEOS, self::OK_CHECK_VIDEOS], true);
+    }
+
+    public function uploadsVideo(): bool
+    {
+        return in_array($this, [self::VK_UPLOAD_VIDEO, self::OK_UPLOAD_VIDEO], true);
+    }
+
     public function logChannel(): string
     {
         return match ($this) {
             self::VK_UPLOAD_IMAGES => 'vk-images',
+            self::VK_DELETE_ARCHIVE_VIDEO, self::VK_CHECK_VIDEOS, self::VK_UPLOAD_VIDEO => 'vk-videos',
+            self::OK_CHECK_VIDEOS, self::OK_UPLOAD_VIDEO => 'ok-videos',
             self::VK_POST => 'vk',
             self::VK_LIKE => 'vk-likes',
             self::VK_COMMENT => 'vk-comments',
@@ -47,6 +64,8 @@ enum PublicationTaskType: string
     {
         return match ($this) {
             self::OK_POST => 'Публикация поста',
+            self::VK_CHECK_VIDEOS, self::OK_CHECK_VIDEOS => 'Проверка видео объекта',
+            self::VK_UPLOAD_VIDEO, self::OK_UPLOAD_VIDEO => 'Загрузка видео',
             self::OK_MOMENT => 'Момент со ссылкой на пост',
             self::OK_REPOST => 'Репост',
             self::OK_PRODUCT => 'Создание или обновление товара',
@@ -54,6 +73,7 @@ enum PublicationTaskType: string
             self::CHANNEL_ACTION => 'Публикация',
 
             self::VK_UPLOAD_IMAGES => 'Загрузка фото',
+            self::VK_DELETE_ARCHIVE_VIDEO => 'Удаление видео ВКонтакте',
             self::VK_POST => 'Публикация поста',
             self::VK_LIKE => 'Лайк поста',
             self::VK_COMMENT => 'Комментарий',

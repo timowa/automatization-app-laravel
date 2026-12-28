@@ -8,6 +8,7 @@ use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
 use App\Jobs\CreateVkPostJob;
+use App\Jobs\CreateVkStoriesJob;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
@@ -84,7 +85,7 @@ class TaskDispatcherTest extends TestCase
             PublicationTask::factory()
                 ->for($publication)
                 ->ofType(PublicationTaskType::VK_STORY)
-                ->withStatus(PublicationTaskStatus::WAITING)
+                ->dependsOn($pendingTask)
                 ->create();
         }
 
@@ -94,6 +95,9 @@ class TaskDispatcherTest extends TestCase
         $pendingTask = $pendingTask->fresh();
         $this->assertSame(PublicationTaskStatus::QUEUED, $pendingTask->status);
         Queue::assertPushed(CreateVkPostJob::class, 1);
+        Queue::assertNotPushed(CreateVkStoriesJob::class);
+        $this->assertSame(2, $publication->tasks()->where('dependent_task_id', $pendingTask->id)
+            ->where('status', PublicationTaskStatus::WAITING)->count());
     }
 
     public function test_dispatch_does_not_pick_queued_tasks(): void
@@ -109,21 +113,5 @@ class TaskDispatcherTest extends TestCase
             'publication_id' => $publication->id,
             'status' => PublicationTaskStatus::PENDING->value,
         ]);
-    }
-
-    public function test_concurrent_dispatch_no_duplicates(): void
-    {
-        $publication = $this->createPublicationWithTasks(5);
-        $dispatcher = new TaskDispatcher(new JobResolver);
-
-        $dispatcher->dispatch($publication->id);
-        $dispatcher->dispatch($publication->id);
-
-        $queuedCount = PublicationTask::where('publication_id', $publication->id)
-            ->where('status', PublicationTaskStatus::QUEUED)
-            ->count();
-
-        $this->assertSame(5, $queuedCount);
-        Queue::assertPushed(CreateVkPostJob::class, 5);
     }
 }

@@ -35,6 +35,8 @@ final readonly class OfferData
         public ?string $skipReason = null,
         public ?array $payload = null,
         public array $videoUrls = [],
+        public array $photos = [],
+        public array $videoSources = [],
     ) {
     }
 

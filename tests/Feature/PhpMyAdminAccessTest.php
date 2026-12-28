@@ -4,7 +4,7 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
-it('allows the proxy to forward requests only during an admin session', function () {
+it('authorizes the internal phpMyAdmin session check only during an admin session', function () {
     $this->get('/_phpmyadmin_session')->assertUnauthorized();
 
     $this->withSession(['is_admin' => true])

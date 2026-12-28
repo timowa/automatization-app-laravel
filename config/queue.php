@@ -44,6 +44,14 @@ return [
             'after_commit' => false,
         ],
 
+        'vk-video' => [
+            'driver' => 'database',
+            'table' => 'jobs',
+            'queue' => 'vk-video',
+            'retry_after' => 240,
+            'after_commit' => true,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

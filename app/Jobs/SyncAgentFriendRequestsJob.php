@@ -32,7 +32,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
     {
         $agent = Agent::with(['setting', 'vkUser'])->find($this->agentId);
         if ($agent === null) {
-            Log::channel('job')->warning('Синхронизация заявок в друзья пропущена: агент не найден', [
+            Log::channel('job')->warning('VK: Синхронизация заявок в друзья пропущена: агент не найден', [
                 'agent_id' => $this->agentId,
             ]);
 
@@ -41,7 +41,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
 
         $setting = $agent->setting;
         if ($setting === null || ! $setting->friend_request_welcome_enabled) {
-            Log::channel('job')->info('Синхронизация заявок в друзья пропущена: автоприветствие выключено', [
+            Log::channel('job')->info('VK: Синхронизация заявок в друзья пропущена: автоприветствие выключено', [
                 'agent_id' => $this->agentId,
             ]);
 
@@ -50,7 +50,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
 
         $vkUser = $agent->vkUser;
         if (! $vkUser instanceof VkUser || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-            Log::channel('job')->warning('Синхронизация заявок в друзья пропущена: токен недоступен', [
+            Log::channel('job')->warning('VK: Синхронизация заявок в друзья пропущена: токен недоступен', [
                 'agent_id' => $this->agentId,
             ]);
 
@@ -61,7 +61,7 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
             $vkApi->setToken($vkUser->getToken());
             $items = $vkApi->getFriendRequests();
         } catch (\Throwable $e) {
-            Log::channel('job')->warning('Ошибка синхронизации заявок в друзья', [
+            Log::channel('job')->warning('VK: Ошибка синхронизации заявок в друзья', [
                 'agent_id' => $this->agentId,
             ]);
             Log::channel('vk-sync')->error($e->getMessage(), [
@@ -128,12 +128,12 @@ class SyncAgentFriendRequestsJob implements ShouldQueue
         }
 
         if ($inserted > 0) {
-            Log::channel('job')->info('Новые заявки в друзья сохранены', [
+            Log::channel('job')->info('VK: Новые заявки в друзья сохранены', [
                 'agent_id' => $this->agentId,
                 'inserted' => $inserted,
             ]);
         } else {
-            Log::channel('job')->info('Новых заявок в друзья нет', [
+            Log::channel('job')->info('VK: Новых заявок в друзья нет', [
                 'agent_id' => $this->agentId,
             ]);
         }

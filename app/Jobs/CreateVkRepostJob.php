@@ -7,7 +7,6 @@ namespace App\Jobs;
 use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
@@ -41,7 +40,6 @@ class CreateVkRepostJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -70,10 +68,9 @@ class CreateVkRepostJob implements ShouldQueue
             $offerCity = $offer->city();
             if ($offerCity === null) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
-                Log::channel('job')->info('Репост не выполнен: у оффера не указан город', [
+                Log::channel('job')->info('VK: Репост не выполнен: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -82,11 +79,10 @@ class CreateVkRepostJob implements ShouldQueue
             $groupIds = app(ChannelGroupDirectory::class)->idsFor(PostingChannel::VK, $offerCity);
             if ($groupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
-                Log::channel('job')->info('Репост не выполнен: нет групп для города', [
+                Log::channel('job')->info('VK: Репост не выполнен: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
                 ]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -114,17 +110,16 @@ class CreateVkRepostJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
-            Log::channel('job')->info('Репосты по офферу выполнены', [
+            Log::channel('job')->info('VK: Репосты по офферу выполнены', [
                 'offer' => $offer->code,
                 'post_id' => $post->id,
                 'group_ids' => $groupIds,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('job')->warning('Ошибка репоста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка репоста по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
@@ -136,14 +131,14 @@ class CreateVkRepostJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка репоста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка репоста по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка репоста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка репоста по офферу', ['task_id' => $this->taskId]);
         }
     }
 }

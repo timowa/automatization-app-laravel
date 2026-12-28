@@ -42,6 +42,7 @@ return [
     ],
 
     'ok' => [
+        'receipt_path' => storage_path('app/ok-publication-receipts'),
         'app_id' => env('OK_APPLICATION_ID'),
         'app_key' => env('OK_APPLICATION_KEY'),
         'app_secret' => env('OK_APPLICATION_SECRET'),

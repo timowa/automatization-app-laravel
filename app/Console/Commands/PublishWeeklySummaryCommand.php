@@ -26,7 +26,7 @@ class PublishWeeklySummaryCommand extends Command
             $vkUser = $agent->vkUser;
 
             if (!$vkUser || $vkUser->getToken() === '') {
-                Log::channel('job')->warning('Не задан токен для еженедельной сводки', [
+                Log::channel('job')->warning('VK: Не задан токен для еженедельной сводки', [
                     'agent_id' => $agent->id,
                 ]);
                 continue;
@@ -44,7 +44,7 @@ class PublishWeeklySummaryCommand extends Command
             PublishWeeklySummaryJob::dispatch($agent->id)
                 ->delay(now()->addMinutes($delayMinutes));
 
-            Log::channel('job')->info('Запланирована еженедельная сводка', [
+            Log::channel('job')->info('VK: Запланирована еженедельная сводка', [
                 'agent_id' => $agent->id,
                 'delay_minutes' => $delayMinutes,
             ]);

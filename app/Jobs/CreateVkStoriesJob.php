@@ -9,7 +9,6 @@ use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
 use App\Exceptions\StoryPublicationSkippedException;
 use App\Exceptions\VkStoryNotSavedException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Interfaces\VkStoriesTemplateInterface;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
@@ -50,7 +49,6 @@ class CreateVkStoriesJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -129,34 +127,33 @@ class CreateVkStoriesJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
-            Log::channel('job')->info('История по офферу опубликована', [
+            Log::channel('job')->info('VK: История по офферу опубликована', [
                 'offer_id' => $offer->id,
                 'post_id' => $post->id,
             ]);
 
             try {
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
             } catch (\Throwable $e) {
                 Log::channel($task->type->logChannel())->error($e->getMessage(), [
                     'task_id' => $this->taskId,
                     'exception' => $e,
                 ]);
-                Log::channel('job')->warning('История опубликована, но не удалось продолжить цепочку задач', [
+                Log::channel('job')->warning('VK: История опубликована, но не удалось продолжить цепочку задач', [
                     'task_id' => $this->taskId,
                 ]);
             }
         } catch (StoryPublicationSkippedException $e) {
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->warning($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
-            Log::channel('job')->warning('Публикация истории пропущена', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Публикация истории пропущена', ['task_id' => $this->taskId]);
         } catch (VkStoryNotSavedException $e) {
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
-            Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());
-            Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $attempt->fail($e->getMessage());
@@ -168,14 +165,14 @@ class CreateVkStoriesJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $attempt->fail($e->getMessage());
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации истории по офферу', ['task_id' => $this->taskId]);
         }
     }
 

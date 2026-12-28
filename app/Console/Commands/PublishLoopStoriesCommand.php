@@ -58,7 +58,7 @@ class PublishLoopStoriesCommand extends Command
                     'loop_story_id' => $loop->id,
                     'failure' => $e::class,
                 ]);
-                Log::channel('job')->warning('Ошибка повторной публикации циклической истории', ['loop_story_id' => $loop->id]);
+                Log::channel('job')->warning('VK: Ошибка повторной публикации циклической истории', ['loop_story_id' => $loop->id]);
             }
         }
 
@@ -83,7 +83,7 @@ class PublishLoopStoriesCommand extends Command
 
         if ($channels->disabledReason('vk', $offer->agent) !== null) {
             $loop->update(['is_active' => false, 'next_attempt_at' => null]);
-            Log::channel('job')->warning('Повторная публикация истории остановлена: автопубликация выключена', $context);
+            Log::channel('job')->warning('VK: Повторная публикация истории остановлена: автопубликация выключена', $context);
 
             return;
         }
@@ -101,7 +101,7 @@ class PublishLoopStoriesCommand extends Command
         }
         if (! $post) {
             $loop->update(['is_active' => false, 'next_attempt_at' => null]);
-            Log::channel('job')->warning('Повторная публикация истории остановлена: пост не найден', $context);
+            Log::channel('job')->warning('VK: Повторная публикация истории остановлена: пост не найден', $context);
 
             return;
         }
@@ -135,7 +135,7 @@ class PublishLoopStoriesCommand extends Command
 
         if (! $postExists) {
             $loop->update(['is_active' => false, 'next_attempt_at' => null]);
-            Log::channel('job')->warning('Повторная публикация истории остановлена: пост удалён или не найден во ВКонтакте', $context);
+            Log::channel('job')->warning('VK: Повторная публикация истории остановлена: пост удалён или не найден во ВКонтакте', $context);
 
             return;
         }
@@ -160,7 +160,7 @@ class PublishLoopStoriesCommand extends Command
                 'next_attempt_at' => now()->addDays(3)->setTime(10, 0),
                 'vk_save_pending' => false,
             ]);
-            Log::channel('job')->info('Циклическая история переопубликована', $context);
+            Log::channel('job')->info('VK: Циклическая история переопубликована', $context);
         } catch (\Throwable $e) {
             if ($e instanceof VkImageSaveUncertain || $e instanceof VkStorySaveOutcomeUnknownException) {
                 $loop->update(['vk_save_pending' => true, 'is_active' => false, 'next_attempt_at' => null]);
@@ -175,7 +175,7 @@ class PublishLoopStoriesCommand extends Command
             }
 
             Log::channel('vk-stories')->warning(VkStoryPoster::safeFailure($e), $context);
-            Log::channel('job')->warning('Ошибка повторной публикации циклической истории', $context);
+            Log::channel('job')->warning('VK: Ошибка повторной публикации циклической истории', $context);
         }
     }
 }

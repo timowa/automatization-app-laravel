@@ -74,7 +74,7 @@ class DispatchBirthdayWishesCommand extends Command
             })
             ->values();
 
-        Log::channel('job')->info('Количество поздравлений на сегодня', [
+        Log::channel('job')->info('VK: Количество поздравлений на сегодня', [
             'count' => $eligible->count(),
         ]);
 

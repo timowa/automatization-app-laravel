@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services\Ok;
 
+use App\Services\Media\PostPhotoSelector;
+
 use App\Enums\ScenarioType;
-use App\Helpers\ScenarioVkPostTemplateResolver;
+use App\Services\Posting\PostText;
 use App\Models\Offer;
 use App\Models\OkAccount;
-use App\Services\Vk\WallPost\VkPostContextFactory;
-use App\Services\Vk\WallPost\VkPostGenerator;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
@@ -30,9 +30,7 @@ final class OkProfilePublisher
     public function __construct(
         private readonly AgentOkAuthorization $authorization,
         private readonly OkGroupPhotoUploader $groupPhotos,
-        private readonly VkPostContextFactory $contexts,
-        private readonly ScenarioVkPostTemplateResolver $templates,
-        private readonly VkPostGenerator $generator,
+        private readonly PostText $text,
     ) {}
 
     public function publish(Offer $offer, OkAccount $account, string $key, ScenarioType $scenario): string
@@ -41,7 +39,7 @@ final class OkProfilePublisher
         if ($confirmed !== null) {
             return $confirmed;
         }
-        $text = $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($scenario));
+        $text = $this->text->forOffer($offer, $scenario);
         $client = $this->authorization->publishingClient($account);
         $photos = $this->uploadPhotos($client, $offer);
         return $this->once($offer, $key, fn () => $photos === []
@@ -107,7 +105,7 @@ final class OkProfilePublisher
         }
         $media = [
             ['type' => 'text', 'text' => $offer->getAddressFromLocation()],
-            ['type' => 'text', 'text' => $this->generator->generate($this->contexts->getContext($offer->id), $this->templates->resolve($offer->deal() === \App\Enums\Deal::RENT_OUT ? ScenarioType::RENT : ScenarioType::SALE))],
+            ['type' => 'text', 'text' => $this->text->forOffer($offer, $offer->deal() === \App\Enums\Deal::RENT_OUT ? ScenarioType::RENT : ScenarioType::SALE)],
         ];
         $photos = $this->uploadPhotos($client, $offer, $group);
         if ($photos !== []) {
@@ -121,7 +119,7 @@ final class OkProfilePublisher
 
     private function receipts(): \Illuminate\Cache\Repository
     {
-        return Cache::build(['driver' => 'file', 'path' => storage_path('app/ok-publication-receipts')]);
+        return Cache::build(['driver' => 'file', 'path' => config('services.ok.receipt_path')]);
     }
 
     private function receiptKey(Offer $offer, string $key): string
@@ -180,6 +178,37 @@ final class OkProfilePublisher
     {
         $photos = [];
         try {
+            if ($group === null) {
+                $images = $offer->images()->orderBy('id')->get();
+                $selector = app(PostPhotoSelector::class);
+                $rejected = [];
+                do {
+                    $retry = false;
+                    $selected = $selector->select(
+                        $images->reject(fn ($image) => isset($rejected[$image->original_url])),
+                        self::MAX_PHOTOS,
+                    );
+                    foreach ($selected as $image) {
+                        $url = $image->original_url;
+                        try {
+                            $photos[$url] ??= $this->downloadPhoto($url);
+                        } catch (RuntimeException) {
+                            $rejected[$url] = true;
+                            $retry = true;
+                        }
+                    }
+                } while ($retry);
+
+                if ($selected === [] && $images->isNotEmpty()) {
+                    throw new RuntimeException('Не удалось скачать фотографии объекта для поста.');
+                }
+
+                return $selected === [] ? [] : $client->uploadPhotos(
+                    $client->getPhotoUploadUrl(count($selected)),
+                    array_map(fn ($image) => $photos[$image->original_url], $selected),
+                );
+            }
+
             foreach ($offer->images()->limit(self::MAX_PHOTOS)->pluck('original_url') as $url) {
                 $photos[] = $this->downloadPhoto($url);
             }
@@ -188,9 +217,7 @@ final class OkProfilePublisher
                 return [];
             }
 
-            return $group === null
-                ? $client->uploadPhotos($client->getPhotoUploadUrl(count($photos)), $photos)
-                : $this->groupPhotos->upload($client, $group, $photos);
+            return $this->groupPhotos->upload($client, $group, $photos);
         } finally {
             foreach ($photos as $photo) {
                 $photo->close();

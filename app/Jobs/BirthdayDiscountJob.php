@@ -38,7 +38,7 @@ class BirthdayDiscountJob implements ShouldQueue
             ->first();
 
         if (! $agent || ! $friend) {
-            Log::channel('job')->warning('Скидка на день рождения не отправлена: данные не найдены', [
+            Log::channel('job')->warning('VK: Скидка на день рождения не отправлена: данные не найдены', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -48,7 +48,7 @@ class BirthdayDiscountJob implements ShouldQueue
 
         $vkUser = $agent->vkUser;
         if (! $vkUser || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-            Log::channel('job')->warning('Скидка на день рождения не отправлена: токен недоступен', [
+            Log::channel('job')->warning('VK: Скидка на день рождения не отправлена: токен недоступен', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -57,7 +57,7 @@ class BirthdayDiscountJob implements ShouldQueue
         }
 
         if (! $agent->setting?->wish_happy_birthday_male && ! $agent->setting?->wish_happy_birthday_female) {
-            Log::channel('job')->warning('Скидка на день рождения не отправлена: отключена в настройках агента', [
+            Log::channel('job')->warning('VK: Скидка на день рождения не отправлена: отключена в настройках агента', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -67,7 +67,7 @@ class BirthdayDiscountJob implements ShouldQueue
 
         $template = $textGenerator->template();
         if ($template === null || trim($template) === '') {
-            Log::channel('job')->warning('Скидка на день рождения не отправлена: нет текста', [
+            Log::channel('job')->warning('VK: Скидка на день рождения не отправлена: нет текста', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -84,12 +84,12 @@ class BirthdayDiscountJob implements ShouldQueue
             $vkApi->setToken($vkUser->getToken());
             $vkApi->sendDirectMessage($this->friendUserId, $message);
 
-            Log::channel('job')->info('Скидка на день рождения отправлена', [
+            Log::channel('job')->info('VK: Скидка на день рождения отправлена', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
         } catch (\Throwable $e) {
-            Log::channel('job')->warning('Ошибка отправки скидки на день рождения', [
+            Log::channel('job')->warning('VK: Ошибка отправки скидки на день рождения', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);

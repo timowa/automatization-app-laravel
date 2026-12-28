@@ -6,6 +6,10 @@ LOG="$PROJECT/storage/logs/worker.log"
 
 cd "$PROJECT" || exit 1
 
+if [ "${1:-}" = "video" ]; then
+    exit 0
+fi
+
 if /usr/bin/pgrep -f "$PHP artisan queue:work database" > /dev/null; then
     exit 0
 fi

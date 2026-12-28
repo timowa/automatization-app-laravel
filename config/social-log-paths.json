@@ -6,6 +6,7 @@
     "ok-products": "ok/products",
     "ok-reposts": "ok/reposts",
     "ok-stories": "ok/stories",
+    "ok-videos": "ok/videos",
     "stats": "vk/stats",
     "vk": "vk/posts",
     "vk-api": "vk/api",
@@ -19,5 +20,6 @@
     "vk-products": "vk/products",
     "vk-reposts": "vk/reposts",
     "vk-stories": "vk/stories",
-    "vk-sync": "vk/sync"
+    "vk-sync": "vk/sync",
+    "vk-videos": "vk/videos"
 }

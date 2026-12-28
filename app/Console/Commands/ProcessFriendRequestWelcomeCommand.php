@@ -62,7 +62,7 @@ class ProcessFriendRequestWelcomeCommand extends Command
             ];
         }
 
-        Log::channel('job')->info('Выборка заявок для автоприветствия', [
+        Log::channel('job')->info('VK: Выборка заявок для автоприветствия', [
             'jobs' => $jobs,
         ]);
 

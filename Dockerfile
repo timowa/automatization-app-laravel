@@ -45,6 +45,23 @@ RUN mkdir -p /var/www/html/storage/logs/vk/posts \
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# Install hl log viewer
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) hl_arch=x86_64 ;; \
+        arm64) hl_arch=arm64 ;; \
+        *) echo "Unsupported hl architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends curl less ca-certificates \
+    && curl -fsSL "https://github.com/pamburus/hl/releases/latest/download/hl-linux-${hl_arch}-musl.tar.gz" \
+        -o /tmp/hl.tar.gz \
+    && tar -xzf /tmp/hl.tar.gz -C /usr/local/bin hl \
+    && chmod +x /usr/local/bin/hl \
+    && rm -rf /tmp/hl.tar.gz /var/lib/apt/lists/*
+
+ENV LESS="-R --mouse"
+
 EXPOSE 9000
 
 CMD ["/usr/local/bin/entrypoint.sh"]

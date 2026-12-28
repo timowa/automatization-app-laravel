@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
@@ -39,7 +38,6 @@ class CreateVkCommentJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher,
         CommentTextProvider $commentTextProvider): void
     {
@@ -81,7 +79,7 @@ class CreateVkCommentJob implements ShouldQueue
 
             $template = $commentTextProvider->getRandomText();
             if ($template === null || trim($template) === '') {
-                Log::channel('job')->warning('Комментарий не создан: нет стандартных текстов комментариев', [
+                Log::channel('job')->warning('VK: Комментарий не создан: нет стандартных текстов комментариев', [
                     'task_id' => $this->taskId,
                 ]);
                 $task->update([
@@ -102,16 +100,15 @@ class CreateVkCommentJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => (string) $result['comment_id']]);
 
-            Log::channel('job')->info('Комментарий к посту по офферу создан', [
+            Log::channel('job')->info('VK: Комментарий к посту по офферу создан', [
                 'offer' => $offer->code,
                 'post_id' => $post->id,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
-            Log::channel('job')->warning('Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
@@ -123,14 +120,14 @@ class CreateVkCommentJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $e->getMessage()]);
             Log::channel($task->type->logChannel())->error($e->getMessage(), [
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания комментария по офферу', ['task_id' => $this->taskId]);
         }
     }
 }

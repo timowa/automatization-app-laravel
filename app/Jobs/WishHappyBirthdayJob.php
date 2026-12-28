@@ -39,7 +39,7 @@ class WishHappyBirthdayJob implements ShouldQueue
             ->first();
 
         if (! $agent || ! $friend) {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: данные не найдены', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: данные не найдены', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -49,7 +49,7 @@ class WishHappyBirthdayJob implements ShouldQueue
 
         $vkUser = $agent->vkUser;
         if (! $vkUser || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: токен недоступен', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: токен недоступен', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -59,7 +59,7 @@ class WishHappyBirthdayJob implements ShouldQueue
 
         $setting = $agent->setting;
         if (! $setting) {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: настройки не найдены', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: настройки не найдены', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -68,7 +68,7 @@ class WishHappyBirthdayJob implements ShouldQueue
         }
 
         if (BirthdayWishEligibility::wasWishedThisYear($friend->last_birthday_wish_at)) {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: уже поздравляли в этом году', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: уже поздравляли в этом году', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -81,7 +81,7 @@ class WishHappyBirthdayJob implements ShouldQueue
             $friend->birthday_wish_denied_token_hash,
             BirthdayWishEligibility::tokenHash($vkUser->getToken()),
         )) {
-            Log::channel('job')->warning('Поздравление не отправлено: у агента нет права на личные сообщения', [
+            Log::channel('job')->warning('VK: Поздравление не отправлено: у агента нет права на личные сообщения', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -90,7 +90,7 @@ class WishHappyBirthdayJob implements ShouldQueue
         }
 
         if (! BirthdayWishEligibility::isEnabledForSex($setting, $friend->sex)) {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: выключена настройка для пола получателя', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: выключена настройка для пола получателя', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
                 'sex' => $friend->sex,
@@ -101,7 +101,7 @@ class WishHappyBirthdayJob implements ShouldQueue
 
         $template = BirthdayWishEligibility::messageTemplateForFriend($setting, $friend->sex);
         if ($template === null || trim($template) === '') {
-            Log::channel('job')->warning('Поздравление с днём рождения не отправлено: нет текста', [
+            Log::channel('job')->warning('VK: Поздравление с днём рождения не отправлено: нет текста', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
                 'sex' => $friend->sex,
@@ -122,7 +122,7 @@ class WishHappyBirthdayJob implements ShouldQueue
             $friend->last_birthday_wish_at = now()->toDateString();
             $friend->save();
 
-            Log::channel('job')->info('Поздравление с днём рождения отправлено', [
+            Log::channel('job')->info('VK: Поздравление с днём рождения отправлено', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);
@@ -136,7 +136,7 @@ class WishHappyBirthdayJob implements ShouldQueue
                     ? 'у агента нет права на личные сообщения'
                     : 'пользователь запретил личные сообщения';
 
-                Log::channel('job')->warning('Поздравление не отправлено: '.$reason, [
+                Log::channel('job')->warning('VK: Поздравление не отправлено: '.$reason, [
                     'agent_id' => $this->agentId,
                     'friend_user_id' => $this->friendUserId,
                 ]);
@@ -150,7 +150,7 @@ class WishHappyBirthdayJob implements ShouldQueue
                 return;
             }
 
-            Log::channel('job')->warning('Ошибка отправки поздравления с днём рождения', [
+            Log::channel('job')->warning('VK: Ошибка отправки поздравления с днём рождения', [
                 'agent_id' => $this->agentId,
                 'friend_user_id' => $this->friendUserId,
             ]);

@@ -7,7 +7,6 @@ namespace App\Jobs;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
@@ -44,7 +43,6 @@ class CreateVkLoopStoryJob implements ShouldQueue
 
     public function handle(
         VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher,
     ): void {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -135,7 +133,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
                     $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
                 });
 
-                Log::channel('job')->info('Циклическая история опубликована', [
+                Log::channel('job')->info('VK: Циклическая история опубликована', [
                     'offer_id' => $offer->id,
                     'post_id' => $post->id,
                 ]);
@@ -146,14 +144,13 @@ class CreateVkLoopStoryJob implements ShouldQueue
             $error = $e->getMessage() === VkCreationAttempt::UNCERTAIN ? VkCreationAttempt::UNCERTAIN : VkStoryPoster::safeFailure($e);
             (new VkCreationAttempt($task))->fail($error);
             Log::channel($task->type->logChannel())->warning($error, ['task_id' => $this->taskId]);
-            Log::channel('job')->warning('Ошибка публикации циклической истории', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации циклической истории', ['task_id' => $this->taskId]);
 
             return;
         }
 
         if ($published) {
             try {
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
             } catch (\Throwable $e) {
                 Log::channel($task->type->logChannel())->error('Не удалось продолжить цепочку задач', [

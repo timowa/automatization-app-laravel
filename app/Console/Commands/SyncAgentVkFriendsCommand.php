@@ -24,7 +24,7 @@ class SyncAgentVkFriendsCommand extends Command
 
         foreach (VkUser::all() as $vkUser) {
             if ($vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-                Log::channel('job')->warning('Список друзей VK не обновлён: токен недоступен', [
+                Log::channel('job')->warning('VK: Список друзей VK не обновлён: токен недоступен', [
                     'agent_id' => $vkUser->getAgentId(),
                 ]);
 
@@ -46,13 +46,13 @@ class SyncAgentVkFriendsCommand extends Command
                 $syncedAgents++;
                 $syncedFriends += $count;
 
-                Log::channel('job')->info('Список друзей VK агента обновлён', [
+                Log::channel('job')->info('VK: Список друзей VK агента обновлён', [
                     'agent_id' => $vkUser->getAgentId(),
                     'friends_count' => $count,
                 ]);
             } catch (\Throwable $e) {
                 $calledApi = true;
-                Log::channel('job')->warning('Ошибка обновления списка друзей VK агента', [
+                Log::channel('job')->warning('VK: Ошибка обновления списка друзей VK агента', [
                     'agent_id' => $vkUser->getAgentId(),
                 ]);
                 Log::channel('vk-sync')->error($e->getMessage(), [

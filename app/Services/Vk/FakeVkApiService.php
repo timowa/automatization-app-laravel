@@ -113,7 +113,7 @@ class FakeVkApiService extends VkApiService
         return ['post_id' => fake()->unique()->numberBetween(1, 1_000_000)];
     }
 
-    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = ''): ?int
+    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = '', bool $strict = false): ?int
     {
         $this->calls[] = ['method' => 'uploadWallPhoto', 'owner_id' => $ownerId];
         $this->maybeFail('uploadWallPhoto');

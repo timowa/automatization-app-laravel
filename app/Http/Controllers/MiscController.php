@@ -15,7 +15,9 @@ use App\Services\Posting\ChannelGroupDirectory;
 use App\Services\StandardCommentService;
 use App\Services\StandardTextRenderer;
 use App\Services\StandardTextService;
+use App\Services\Vk\Video\VkVideoSettings;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
@@ -27,11 +29,13 @@ class MiscController extends Controller
         ChannelGroupDirectory $groups,
         StandardTextService $texts,
         StandardCommentService $comments,
+        VkVideoSettings $videoSettings,
     ): View {
         $allGroups = $groups->all();
         $editing = $request->integer('edit');
 
         return view('misc', [
+            'videoSettings' => $videoSettings->get(),
             'groups' => $allGroups->groupBy('channel'),
             'editingGroup' => $editing ? $allGroups->firstWhere('id', $editing) : null,
             'groupChannels' => PostingChannel::cases(),
@@ -47,6 +51,20 @@ class MiscController extends Controller
                 'welcome' => StandardTextKey::FriendRequestWelcome->value,
             ],
         ]);
+    }
+
+    public function updateVideo(Request $request, VkVideoSettings $settings): RedirectResponse
+    {
+        $request->validateWithBag('video', [
+            'upload_enabled' => ['required', 'boolean'],
+            'delete_on_archive' => ['required', 'boolean'],
+        ]);
+        $settings->save(
+            $request->boolean('upload_enabled'),
+            $request->boolean('delete_on_archive'),
+        );
+
+        return redirect()->route('misc', ['tab' => 'video'])->with('video_saved', 'Настройки видео сохранены.');
     }
 
     public function updateText(
@@ -65,7 +83,7 @@ class MiscController extends Controller
         $body = (string) ($request->input('body') ?? '');
         $saved = $texts->upsert($enum, $body);
 
-        Log::channel('job')->info('Стандартный текст обновлён', [
+        Log::channel('job')->info('APP: Стандартный текст обновлён', [
             'key' => $enum->value,
         ]);
 
@@ -84,7 +102,7 @@ class MiscController extends Controller
         $body = trim((string) $request->input('body'));
         $comment = $comments->create($body);
 
-        Log::channel('job')->info('Стандартный комментарий создан', [
+        Log::channel('job')->info('APP: Стандартный комментарий создан', [
             'comment_id' => $comment->id,
         ]);
 
@@ -107,7 +125,7 @@ class MiscController extends Controller
         $body = trim((string) $request->input('body'));
         $updated = $comments->update($comment, $body);
 
-        Log::channel('job')->info('Стандартный комментарий обновлён', [
+        Log::channel('job')->info('APP: Стандартный комментарий обновлён', [
             'comment_id' => $updated->id,
         ]);
 
@@ -128,7 +146,7 @@ class MiscController extends Controller
         $comment = StandardComment::query()->findOrFail($id);
         $comments->delete($comment);
 
-        Log::channel('job')->info('Стандартный комментарий удалён', [
+        Log::channel('job')->info('APP: Стандартный комментарий удалён', [
             'comment_id' => $id,
         ]);
 

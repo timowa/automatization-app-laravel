@@ -162,7 +162,7 @@ function postingState(Publication $publication): string
 
 function postingResults(Publication $publication): array
 {
-    return $publication->tasks()->where('status', 'success')->pluck('external_id', 'action_key')->all();
+    return $publication->tasks()->where('status', 'success')->whereNotNull('external_id')->pluck('external_id', 'action_key')->all();
 }
 
 it('processes the same webhook snapshot through VK and a channel that only posts', function (): void {
@@ -172,7 +172,7 @@ it('processes the same webhook snapshot through VK and a channel that only posts
     expect($offer->publications()->count())->toBe(2)
         ->and($offer->publications()->where('state', 'tasks')->count())->toBe(2)
         ->and($offer->publication->scenario)->toBe(ScenarioType::SALE)
-        ->and($offer->publication->tasks)->toHaveCount(6)
+        ->and($offer->publication->tasks)->toHaveCount(7)
         ->and(array_column($this->vk->calls, 'method'))->toContain('wallPost')
         ->and(array_values($this->second->sent))->toBe([['post', 'profile', []]])
         ->and(postingResults(postingRun($offer, 'test')))->toBe(['post' => 'external-'.$offer->id]);
@@ -286,7 +286,7 @@ it('recovers persisted work after listener delivery and VK enqueue failures with
     $this->assertDatabaseCount('publications', 2);
     expect($run->refresh()->id)->toBe($publicationId)
         ->and($offer->publications()->count())->toBe(2)
-        ->and($offer->publication->tasks()->count())->toBe(6)
+        ->and($offer->publication->tasks()->count())->toBe(7)
         ->and($this->second->sent)->toHaveCount(1)
         ->and(collect($this->vk->calls)->where('method', 'wallPost')->count())->toBe(1);
 });
@@ -316,9 +316,9 @@ it('publishes a listing with photos to OK without a VK account', function (): vo
     Http::fake([$imageUrl => Http::response('photo', 200, ['Content-Type' => 'image/jpeg'])]);
 
     $run = postingRun($offer, 'ok');
-    expect($run->tasks()->first()->status)->toBe(PublicationTaskStatus::QUEUED);
+    expect($run->tasks()->where('action_key', 'post')->first()->status)->toBe(PublicationTaskStatus::QUEUED);
     Queue::assertPushed(CreateOkPostJob::class, 1);
-    $task = $run->tasks()->firstOrFail();
+    $task = $run->tasks()->where('action_key', 'post')->firstOrFail();
     $job = new CreateOkPostJob($task->id);
     $this->app->call([$job, 'handle']);
     $task->update(['status' => PublicationTaskStatus::QUEUED, 'external_id' => null]);
@@ -360,7 +360,7 @@ it('logs the OK API error and publication context without the access token', fun
     $records = $log->getRecords();
 
     expect(postingState($run))->toBe('failed')
-        ->and($run->tasks()->first()->error)->toBe(\App\Services\Ok\OkPublicationAccess::RECONNECT)
+        ->and($run->tasks()->where('action_key', 'post')->first()->error)->toBe(\App\Services\Ok\OkPublicationAccess::RECONNECT)
         ->and($records)->toHaveCount(1)
         ->and($records[0]->context)->toMatchArray([
             'publication_id' => $run->id,
@@ -397,7 +397,7 @@ it('rolls back tasks on preparation failure and retries only the affected channe
     expect(postingRun($offer, 'vk')->tasks()->count())->toBe(0);
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'vk']))->assertRedirect();
     $this->artisan('posting:recover')->assertSuccessful();
-    expect($offer->fresh()->publication->tasks)->toHaveCount(6)
+    expect($offer->fresh()->publication->tasks)->toHaveCount(7)
         ->and($this->second->sent)->toHaveCount(1);
     $this->assertDatabaseCount('publications', 2);
 });
@@ -411,7 +411,7 @@ it('rechecks a queued second-channel action against its own personal setting', f
     $this->app->call([new ExecuteChannelTaskJob($run->tasks()->firstOrFail()->id), 'handle']);
 
     expect(postingState($run->refresh()))->toBe('failed')
-        ->and($run->tasks()->first()->error)->toBe('Автопубликация выключена для агента')
+        ->and($run->tasks()->where('action_key', 'post')->first()->error)->toBe('Автопубликация выключена для агента')
         ->and($this->second->sent)->toBe([])
         ->and(array_column($this->vk->calls, 'method'))->toContain('wallPost');
 });
@@ -449,8 +449,8 @@ it('creates one durable VK plan when two processes handle the same event', funct
             'queue.connections.database.connection' => 'sqlite',
         ]);
         CODE;
-    $process = fn (string $code) => new Process(
-        [PHP_BINARY, '-r', $bootstrap."\n".$code, $database],
+    $process = fn (string $code, int $worker = 0) => new Process(
+        [PHP_BINARY, '-r', $bootstrap."\n".$code, $database, (string) $worker],
         base_path(),
         ['APP_ENV' => 'testing', 'APP_ROUTES_CACHE' => $database.'.routes', 'APP_CONFIG_CACHE' => $database.'.config'],
         timeout: 15,
@@ -464,14 +464,22 @@ it('creates one durable VK plan when two processes handle the same event', funct
             CODE)->mustRun();
 
         $deliver = <<<'CODE'
+            touch($argv[1].'.ready-'.$argv[2]);
             while (! file_exists($argv[1].'.start')) {
                 usleep(1000);
             }
             $app->make(App\Listeners\ProcessOfferListener::class)->handle(new App\Events\OfferCreatedEvent(null, 1));
             CODE;
         foreach (range(1, 2) as $worker) {
-            $processes[$worker] = $process($deliver);
+            $processes[$worker] = $process($deliver, $worker);
             $processes[$worker]->start();
+        }
+        $deadline = microtime(true) + 10;
+        while (! is_file($database.'.ready-1') || ! is_file($database.'.ready-2')) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('Оба процесса должны завершить загрузку Laravel до старта.');
+            }
+            usleep(1000);
         }
         touch($start);
         foreach ($processes as $worker) {
@@ -481,14 +489,14 @@ it('creates one durable VK plan when two processes handle the same event', funct
         $pdo = new PDO('sqlite:'.$database);
         expect((int) $pdo->query("select count(*) from publications where channel = 'vk'")->fetchColumn())->toBe(1)
             ->and((int) $pdo->query('select count(*) from publications')->fetchColumn())->toBe(1)
-            ->and((int) $pdo->query('select count(*) from publication_tasks')->fetchColumn())->toBe(6)
+            ->and((int) $pdo->query('select count(*) from publication_tasks')->fetchColumn())->toBe(7)
             ->and((int) $pdo->query('select count(*) from jobs')->fetchColumn())->toBe(1);
     } finally {
         $pdo = null;
         foreach ($processes as $worker) {
             $worker->stop();
         }
-        foreach ([$start, $database] as $path) {
+        foreach ([$start, $database.'.ready-1', $database.'.ready-2', $database] as $path) {
             if (is_file($path)) {
                 unlink($path);
             }
@@ -515,7 +523,7 @@ it('plans OK group tasks only for the next eligible publication after adding a g
     $duplicate = sendPostingOffer($this, $agent, $code);
     expect($duplicate->skip_reason)->toBe(\App\Actions\ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
         ->and($duplicate->publications()->exists())->toBeFalse()
-        ->and($original->tasks()->pluck('action_key')->all())->toBe(['post']);
+        ->and($original->tasks()->orderBy('id')->pluck('action_key')->all())->toBe(['post']);
 
     Queue::fake([CreateOkPostJob::class, PublishOkProductJob::class, CreateOkRepostJob::class]);
     $next = postingRun(sendPostingOffer($this, $agent, $code, 685000), 'ok');
@@ -523,10 +531,10 @@ it('plans OK group tasks only for the next eligible publication after adding a g
     expect($tasks)->toHaveCount(3)
         ->and($tasks["reshare-$group"]->dependent_task_id)->toBe($tasks['post']->id)
         ->and($tasks["reshare-$group"]->status)->toBe(PublicationTaskStatus::WAITING)
-        ->and($tasks["product-$group"]->dependent_task_id)->toBeNull()
-        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::QUEUED);
+        ->and($tasks["product-$group"]->dependent_task_id)->toBe($tasks["reshare-$group"]->id)
+        ->and($tasks["product-$group"]->status)->toBe(PublicationTaskStatus::WAITING);
     Queue::assertNotPushed(CreateOkRepostJob::class);
-    Queue::assertPushed(PublishOkProductJob::class, 1);
+    Queue::assertNotPushed(PublishOkProductJob::class);
     $mock->append(new Response(200, [], '"102"'));
     $this->app->call([new CreateOkPostJob($tasks['post']->id), 'handle']);
     Queue::assertPushed(CreateOkRepostJob::class, 1);
@@ -535,14 +543,13 @@ it('plans OK group tasks only for the next eligible publication after adding a g
     Queue::assertPushed(PublishOkProductJob::class, 1);
 });
 
-it('publishes the OK product even when the profile post fails', function (): void {
+it('keeps the OK product waiting when the profile post fails', function (): void {
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake']);
     ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => 111, 'city' => 2]);
     $mock = new MockHandler([
         new Response(200, [], '{"error_code":100,"error_msg":"Rejected post"}'),
-        new Response(200, [], '{"success":true,"product_id":"301"}'),
     ]);
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
 
@@ -550,10 +557,11 @@ it('publishes the OK product even when the profile post fails', function (): voi
     $tasks = $run->tasks->keyBy('action_key');
     expect($tasks['post']->status)->toBe(PublicationTaskStatus::FAILED)
         ->and($tasks['reshare-111']->status)->toBe(PublicationTaskStatus::WAITING)
-        ->and(postingResults($run))->toBe(['product-111' => '301']);
+        ->and($tasks['product-111']->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and(postingResults($run))->toBe([]);
 });
 
-it('publishes OK products despite a failed reshare and only retries the reshare', function (): void {
+it('waits for the reshare to succeed in each OK group before creating its product', function (): void {
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake']);
@@ -561,16 +569,31 @@ it('publishes OK products despite a failed reshare and only retries the reshare'
         ChannelGroup::factory()->create(['channel' => 'ok', 'group_id' => $group, 'city' => 2]);
     }
     $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
-        '"100"', '{"error_code":100,"error_msg":"Rejected reshare"}',
-        '{"success":true,"product_id":"301"}',
-        '"200"', '{"success":true,"product_id":"201"}', '"300"',
+        '"100"', '{"error_code":200,"error_msg":"errors.group.cannot_create_suggested_topic"}',
+        '"200"', '{"success":true,"product_id":"201"}',
+        '"300"', '{"success":true,"product_id":"301"}',
     ]));
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
+    $jobLog = new TestHandler(bubble: false);
+    Log::channel('job')->getLogger()->pushHandler($jobLog);
+
     $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8));
     $run = postingRun($offer, 'ok');
     $tasks = $run->tasks->keyBy('action_key');
     expect($tasks['reshare-111']->status)->toBe(PublicationTaskStatus::FAILED)
-        ->and(postingResults($run))->toBe(['post' => '100', 'product-111' => '301', 'reshare-222' => '200', 'product-222' => '201']);
+        ->and($tasks['product-111']->status)->toBe(PublicationTaskStatus::WAITING)
+        ->and(postingResults($run))->toBe(['post' => '100', 'reshare-222' => '200', 'product-222' => '201']);
+
+    expect(collect($jobLog->getRecords())->pluck('message')->all())->toContain(
+        'OK: Публикация и задачи созданы',
+        'OK: Ошибка репоста',
+        'OK: Репост выполнен',
+        'OK: Товар создан или обновлён',
+    );
+
+    $this->withSession(['is_admin' => true])->getJson("/offers/{$offer->id}/tasks")->assertOk()
+        ->assertJsonFragment(['error' => 'У агента нет прав на репост в эту группу Одноклассников.']);
+    expect($agent->okAccount->fresh()->denied_actions ?? [])->toBe([]);
 
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
     expect(postingState($run))->toBe('success')
@@ -579,20 +602,26 @@ it('publishes OK products despite a failed reshare and only retries the reshare'
         ->and($mock->count())->toBe(0);
 });
 
-it('retries temporary photo failures and uploads the product to the Abakan group before the post', function (): void {
+it('retries temporary photo failures when uploading to the Abakan group after the reshare', function (): void {
     config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['access_token' => 'fake']);
     ChannelGroup::factory()->create(['channel' => 'ok', 'city' => 1, 'group_id' => 111]);
-    Queue::fake([CreateOkPostJob::class]);
+    Queue::fake([CreateOkMomentJob::class]);
     $url = 'https://kyzyl.brokerplus.ru/images/listing.jpg';
     $cdn = 'https://iugp.okcdn.ru/photos?test=123';
     Http::preventStrayRequests();
     Http::fake([
-        $url => Http::sequence()->pushFailedConnection()->pushStatus(503)->push('photo', 200, ['Content-Type' => 'image/jpeg']),
+        $url => Http::sequence()->pushFailedConnection()->pushStatus(503)
+            ->push('photo', 200, ['Content-Type' => 'image/jpeg'])
+            ->push('photo', 200, ['Content-Type' => 'image/jpeg']),
         $cdn => Http::response(['photos' => ['one' => ['token' => 'uploaded']]]),
     ]);
     $mock = new MockHandler([
+        new Response(200, [], json_encode(['upload_url' => $cdn, 'photo_ids' => ['one']], JSON_THROW_ON_ERROR)),
+        new Response(200, [], '{"photos":{"one":{"token":"profile"}}}'),
+        new Response(200, [], '"100"'),
+        new Response(200, [], '"101"'),
         new Response(200, [], json_encode(['upload_url' => $cdn, 'photo_ids' => ['one']], JSON_THROW_ON_ERROR)),
         new Response(200, [], '{"success":true,"product_id":"102"}'),
     ]);
@@ -600,8 +629,8 @@ it('retries temporary photo failures and uploads the product to the Abakan group
 
     $offer = sendPostingOffer($this, $agent, 'ok-'.Str::random(8), photos: [['url' => $url]], city: 'Абакан');
     $run = postingRun($offer, 'ok');
-    expect(postingResults($run))->toBe(['product-111' => '102'])
-        ->and($run->tasks->firstWhere('operation', 'reshare')->status)->toBe(PublicationTaskStatus::WAITING)
+    expect(postingResults($run))->toBe(['post' => '100', 'reshare-111' => '101', 'product-111' => '102'])
+        ->and($run->tasks->firstWhere('operation', 'reshare')->status)->toBe(PublicationTaskStatus::SUCCESS)
         ->and($run->tasks)->toHaveCount(4);
     Http::assertSent(fn ($request) => $request->url() === $cdn && $request->hasFile('pic1') && ! $request->hasHeader('Authorization'));
     Http::assertSequencesAreEmpty();
@@ -640,7 +669,7 @@ it('uploads product photos for the target OK group separately from the profile',
     $requests = [];
     $mock = new MockHandler(array_map(static fn ($body) => new Response(200, [], $body), [
         $upload, '{"photos":{"one":{"token":"profile-photo"}}}', '"100"', '"101"',
-        $upload, '{"photos":{"one":{"token":"group-photo"}}}', '{"error_code":100,"error_msg":"Rejected product"}',
+        $upload, '{"photos":{"one":{"token":"group-photo"}}}', '{"error_code":456,"error_msg":"GROUP_RESTRICTION : errors.group.cannot_create_advert"}',
         $upload, '{"photos":{"one":{"token":"retry-photo"}}}', '{"success":true,"product_id":"102"}',
     ]));
     $stack = HandlerStack::create($mock);
@@ -650,6 +679,8 @@ it('uploads product photos for the target OK group separately from the profile',
     $run = postingRun($offer, 'ok');
     $product = $run->tasks()->where('operation', 'product')->firstOrFail();
     expect($product->status)->toBe(PublicationTaskStatus::FAILED);
+    $this->withSession(['is_admin' => true])->getJson("/offers/{$offer->id}/tasks")->assertOk()
+        ->assertJsonFragment(['tooltip' => \App\Services\PublicationTaskErrorPresenter::OK_GROUP_PRODUCT_DENIED]);
     $this->withSession(['is_admin' => true])->post(route('offers.channels.retry', [$offer, 'ok']))->assertRedirect();
     expect($product->refresh()->external_id)->toBe('102')->and($requests)->toHaveCount(10);
     parse_str((string) $requests[0]['request']->getBody(), $profile);
@@ -729,7 +760,7 @@ it('reshares listings, updates a group product after a price drop and closes it 
     expect(postingResults($sale))->toBe(['post' => '101', 'reshare-12345' => '102', 'product-12345' => '103']);
     $price = postingRun(sendPostingOffer($this, $agent, $code, 600000), 'ok');
     expect($price->scenario->value)->toBe('price_changed')
-        ->and($price->tasks->firstWhere('operation', 'product')->dependent_task_id)->toBeNull()
+        ->and($price->tasks->firstWhere('operation', 'product')->dependent_task_id)->toBe($price->tasks->firstWhere('operation', 'reshare')->id)
         ->and(postingState($price))->toBe('success');
     $closed = postingRun(sendPostingOffer($this, $agent, $code, 600000, 'снято'), 'ok');
     expect(postingResults($closed))->toBe(['close-12345' => '103']);
@@ -741,7 +772,7 @@ it('reshares listings, updates a group product after a price drop and closes it 
     expect($methods)->toBe(['mediatopic.post', 'mediatopic.post', 'market.add', 'mediatopic.post', 'mediatopic.post', 'market.edit', 'market.setStatus']);
 });
 
-it('waits three days from a delayed OK moment, repeats once and stops after withdrawal', function (): void {
+it('waits three days from a delayed OK moment, repeats each cycle and stops after withdrawal', function (): void {
     $this->freezeSecond();
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
@@ -754,10 +785,13 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
         new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["two"]}'),
         new Response(200, [], '{"photos":{"two":{"token":"opaque"}}}'),
         new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_123"}]}'),
+        new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["three"]}'),
+        new Response(200, [], '{"photos":{"three":{"token":"opaque"}}}'),
+        new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_124"}]}'),
     ]);
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
     $this->mock(VkStoriesGenerator::class)
-        ->shouldReceive('generate')->twice()->andReturnUsing(function () {
+        ->shouldReceive('generate')->times(3)->andReturnUsing(function () {
             $file = tempnam(sys_get_temp_dir(), 'moment');
             file_put_contents($file, 'mock image');
 
@@ -784,7 +818,7 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     $this->travelTo($first->copy()->addDays(3)->subSecond());
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
-    expect($mock->count())->toBe(3);
+    expect($mock->count())->toBe(6);
     $this->travel(1)->seconds();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     expect($moment->refresh()->result['repeated_moment'])->toBe('0_123')
@@ -793,9 +827,17 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     $this->travel(71)->hours();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($mock->count())->toBe(3);
+    $this->travel(1)->hours();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($moment->refresh()->result['repeated_moment'])->toBe('0_124')
+        ->and($moment->result['moment_repeated_at'])->toBe(now()->toIso8601String())
+        ->and($mock->count())->toBe(0);
+    $beforeWithdrawal = $moment->result;
     sendPostingOffer($this, $agent, $code, status: 'снято');
     $this->travel(4)->days();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($moment->fresh()->result)->toBe($beforeWithdrawal);
 });
 
 it('skips OK moments without reliable publication dates', function (): void {
@@ -855,7 +897,7 @@ it('runs independent actions after a failure and retries only unfinished tasks i
             ->and($task->parentTask->action_key)->toBe('post');
     }
     $this->getJson("/offers/{$offer->id}/tasks")->assertOk()
-        ->assertJsonCount(10, 'tasks');
+        ->assertJsonCount(11, 'tasks');
 });
 
 it('releases dependent actions after retrying their failed parent through the shared task command', function (): void {
@@ -897,4 +939,35 @@ it('rolls back a channel plan atomically when its dependency structure cannot be
     expect($publication->state)->toBe('planning_failed')
         ->and($publication->tasks()->count())->toBe(0)
         ->and(postingRun($offer, 'vk')->tasks()->where('type', PublicationTaskType::VK_POST)->first()->status)->toBe(PublicationTaskStatus::SUCCESS);
+});
+
+it('omits OK video tasks for an offer with video and skips old queued video jobs', function (): void {
+    config(['posting.channels.ok.enabled' => true, 'posting.channels.ok.default' => true]);
+    $agent = postingAgent(vk: false);
+    $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
+    $mock = new MockHandler([new Response(200, [], '"101"')]);
+    $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client([
+        'handler' => HandlerStack::create($mock),
+    ])));
+
+    $offer = sendPostingOffer($this, $agent, 'ok-no-video-tasks');
+    $publication = postingRun($offer, 'ok');
+    expect($offer->payload['video_sources'])->toHaveCount(1)
+        ->and($publication->tasks()->pluck('type')->all())->toBe([PublicationTaskType::OK_POST]);
+
+    $check = $publication->tasks()->create([
+        'type' => PublicationTaskType::OK_CHECK_VIDEOS,
+        'status' => PublicationTaskStatus::QUEUED,
+    ]);
+    $child = $publication->tasks()->create([
+        'type' => PublicationTaskType::OK_UPLOAD_VIDEO,
+        'status' => PublicationTaskStatus::QUEUED,
+        'dependent_task_id' => $check->id,
+    ]);
+    $this->app->call([new \App\Jobs\CheckPublicationVideosJob($check->id), 'handle']);
+    $this->app->call([new \App\Jobs\UploadPublicationVideoJob($child->id), 'handle']);
+
+    expect($check->fresh()->status)->toBe(PublicationTaskStatus::SKIPPED)
+        ->and($child->fresh()->status)->toBe(PublicationTaskStatus::SKIPPED)
+        ->and($publication->tasks()->count())->toBe(3);
 });

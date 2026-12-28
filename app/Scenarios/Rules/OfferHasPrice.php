@@ -3,12 +3,13 @@
 namespace App\Scenarios\Rules;
 
 use App\DTO\OfferChanged;
+use App\DTO\ScenarioHistory;
 use App\Scenarios\ScenarioRule;
 
 class OfferHasPrice extends ScenarioRule
 {
-    public function passes(OfferChanged $offerChanged): bool
+    public function passes(OfferChanged $offerChanged, ScenarioHistory $history): bool
     {
-        return (int)$offerChanged->current->getPrice() > 0;
+        return (int) $offerChanged->current->getPrice() > 0;
     }
 }

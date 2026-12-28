@@ -49,10 +49,12 @@ class AgentSettingsTest extends TestCase
         $response->assertSee('dataTables.min.js', false);
         $response->assertSee('buttons.colVis.min.js', false);
         $response->assertSee('id="agent-settings-offcanvas"', false);
-        $response->assertSee('data-agent-id="'.$enabled->id.'"', false);
-        $response->assertSee('data-wish-male="1"', false);
-        $response->assertSee('data-wish-female="1"', false);
-        $response->assertSee('data-wish-male="0"', false);
+        foreach ([$enabled->id => 1, $disabled->id => 0] as $id => $state) {
+            $this->assertMatchesRegularExpression(
+                '/data-agent-id="'.$id.'"[^>]*data-wish-male="'.$state.'"[^>]*data-wish-female="'.$state.'"/',
+                $response->getContent(),
+            );
+        }
         $response->assertSee('data-gender-badge="male"', false);
         $response->assertSee('data-gender-badge="female"', false);
         $response->assertSee('bg-green-100 text-green-700', false);

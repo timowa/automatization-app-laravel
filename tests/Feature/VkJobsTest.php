@@ -8,8 +8,7 @@ use App\Enums\City;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
-use App\Helpers\PublicationTaskDependencyResolver;
-use App\Helpers\ScenarioVkPostTemplateResolver;
+use App\Services\Posting\PostText;
 use App\Helpers\VkApiErrorInspector;
 use App\Jobs\ArchiveVkProductJob;
 use App\Jobs\CreateVkCommentJob;
@@ -61,7 +60,6 @@ class VkJobsTest extends TestCase
     private function jobDependencies(): array
     {
         return [
-            new PublicationTaskDependencyResolver,
             new TaskDispatcher(new JobResolver),
         ];
     }
@@ -74,8 +72,7 @@ class VkJobsTest extends TestCase
     private function postJobDependencies(): array
     {
         return [
-            new ScenarioVkPostTemplateResolver,
-            new PublicationTaskDependencyResolver,
+            app(PostText::class),
             new TaskDispatcher(new JobResolver),
         ];
     }
@@ -329,11 +326,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_success(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -384,11 +376,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_fails_when_save_count_is_zero_without_token(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -420,11 +407,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_succeeds_when_items_present_without_count(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -453,11 +435,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_fails_when_wall_post_deleted(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -618,11 +595,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_loop_story_job_creates_loop_story_record(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -1029,7 +1001,7 @@ class VkJobsTest extends TestCase
         OfferImage::factory()->count(2)->sequence(
             ['sort_order' => 0, 'media_id' => 100],
             ['sort_order' => 1, 'media_id' => 101],
-        )->create(['offer_id' => $offer->id]);
+        )->create(['offer_id' => $offer->id, 'vk_owner_id' => $offer->agent->vkUser->vk_user_id]);
 
         $job = new UploadVkImagesJob($task->id);
         $job->handle($this->vkApi, ...$this->jobDependencies());
@@ -1041,7 +1013,7 @@ class VkJobsTest extends TestCase
         $this->assertCount(0, $uploadCalls);
     }
 
-    public function test_upload_vk_images_job_fails_after_max_retries(): void
+    public function test_upload_vk_images_job_stops_without_retry_on_unexpected_exception(): void
     {
         $task = $this->createUploadImagesTask();
         $offer = $task->publication->offer;
@@ -1061,6 +1033,7 @@ class VkJobsTest extends TestCase
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
         $this->assertNotNull($task->error);
+        Queue::assertNotPushed(UploadVkImagesJob::class);
     }
 
     public function test_upload_vk_images_job_continues_after_one_photo_exhausts_its_attempts(): void
@@ -1069,12 +1042,12 @@ class VkJobsTest extends TestCase
         [$failed, $successful, $alreadySaved, $uncertain] = OfferImage::factory()->count(4)->sequence(
             ['sort_order' => 0, 'media_id' => null],
             ['sort_order' => 1, 'media_id' => null],
-            ['sort_order' => 2, 'media_id' => 10],
+            ['sort_order' => 2, 'media_id' => 10, 'vk_owner_id' => $task->publication->offer->agent->vkUser->vk_user_id],
             ['sort_order' => 3, 'media_id' => null, 'vk_save_pending' => true],
         )->create(['offer_id' => $task->publication->offer_id])->all();
         $api = \Mockery::mock(FakeVkApiService::class)->makePartial();
-        $api->shouldReceive('uploadWallPhoto')->times(3)->with($failed->original_url, \Mockery::type('int'), \Mockery::type('string'))->andReturnNull();
-        $api->shouldReceive('uploadWallPhoto')->once()->with($successful->original_url, \Mockery::type('int'), \Mockery::type('string'))->andReturn(11);
+        $api->shouldReceive('uploadWallPhoto')->times(3)->with($failed->original_url, \Mockery::type('int'), \Mockery::type('string'), true)->andReturnNull();
+        $api->shouldReceive('uploadWallPhoto')->once()->with($successful->original_url, \Mockery::type('int'), \Mockery::type('string'), true)->andReturn(11);
 
         $job = new UploadVkImagesJob($task->id);
         foreach (range(1, 3) as $delivery) {
@@ -1129,11 +1102,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_retries_empty_vk_error_then_fails(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $storyTask = $this->queuedStoryTask();
         $this->vkApi->setFailNext('VKApiException', '', 1, 5);
 
@@ -1153,11 +1121,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_retries_http_405_then_fails(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $storyTask = $this->queuedStoryTask();
         $this->vkApi->setFailNext('RuntimeException', 'Invalid http status: 405', 0, 5);
 

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Events\OfferCreatedEvent;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Scenarios\TaskDispatcher;
@@ -20,13 +19,13 @@ class RecoverOfferPostingCommand extends Command
 
     protected $description = 'Возобновить обработку офферов и постановку публикаций в очередь';
 
-    public function handle(PlanOfferChannels $planner, TaskDispatcher $dispatch, PublicationTaskDependencyResolver $dependencies): int
+    public function handle(PlanOfferChannels $planner, TaskDispatcher $dispatch): int
     {
         Offer::where('posting_pending', true)->where('is_draft', false)->eachById(function (Offer $offer) use ($planner): void {
             try {
                 $planner->execute(new OfferCreatedEvent($offer->posting_previous_offer_id, $offer->id));
             } catch (Throwable $e) {
-                Log::channel('job')->warning('Обработка оффера отложена', ['offer_id' => $offer->id]);
+                Log::channel('job')->warning('APP: Обработка оффера отложена', ['offer_id' => $offer->id]);
                 Log::channel('posting')->error('Обработка оффера отложена', ['offer_id' => $offer->id, 'error_type' => $e::class, 'exception' => $e]);
             }
         });
@@ -34,8 +33,7 @@ class RecoverOfferPostingCommand extends Command
             ->whereHas('tasks', fn ($tasks) => $tasks->where('status', 'pending')
                 ->orWhere(fn ($tasks) => $tasks->where('status', 'waiting')
                     ->whereHas('parentTask', fn ($parent) => $parent->where('status', 'success'))))
-            ->eachById(function (Publication $publication) use ($dependencies, $dispatch): void {
-                $dependencies->reconcile($publication->id);
+            ->eachById(function (Publication $publication) use ($dispatch): void {
                 $dispatch->dispatch($publication->id);
             });
 

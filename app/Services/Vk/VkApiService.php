@@ -287,7 +287,7 @@ class VkApiService
         }
     }
 
-    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = ''): ?int
+    public function uploadWallPhoto(string $imageUrl, int $ownerId, string $caption = '', bool $strict = false): ?int
     {
         $files = [];
         $channel = 'vk-images';
@@ -302,7 +302,7 @@ class VkApiService
             $recoded = false;
 
             return app(VkImageAttempts::class)->run($channel, function (int $attempt, array &$details) use (
-                $uploader, $ownerId, $caption, &$files, &$path, &$metadata, &$recoded
+                $uploader, $ownerId, $caption, $strict, &$files, &$path, &$metadata, &$recoded
             ): int {
                 $details = $metadata + ['recoded' => $recoded, 'stage' => 'upload_address'];
                 $address = $this->imageRequest(fn () => $this->client->photos()->getWallUploadServer($this->token));
@@ -341,7 +341,7 @@ class VkApiService
                 unset($details['http_status'], $details['redirect']);
                 $details['stage'] = 'save';
 
-                return $this->saveImage(function () use ($photo, $ownerId, $caption): int {
+                return $this->saveImage(function () use ($photo, $ownerId, $caption, $strict): int {
                     $saved = $this->client->photos()->saveWallPhoto($this->token, [
                         'server' => $photo['server'],
                         'photo' => $photo['photo'],
@@ -352,6 +352,10 @@ class VkApiService
                     $id = filter_var($saved[0]['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                     if ($id === false) {
                         throw new VkImageSaveUncertain('ВКонтакте не подтвердил сохранение фотографии');
+                    }
+
+                    if ($strict && (int) ($saved[0]['owner_id'] ?? 0) !== $ownerId) {
+                        throw new VkImageSaveUncertain('ВКонтакте не подтвердил владельца фотографии');
                     }
 
                     return $id;

@@ -18,11 +18,21 @@ final class PostingTaskGate
 
     private const OUTDATED = 'Отправка отменена. Данные объекта изменились или ещё не готовы.';
 
-    public function __construct(private ChannelRegistry $channels) {}
+    public function __construct(
+        private readonly ChannelRegistry $channels,
+        private readonly PublicationTaskDependencyResolver $dependencies,
+        private readonly OkPublicationAccess $okAccess,
+    ) {}
 
-    public function reason(PublicationTask $task): ?string
+    public function reason(PublicationTask $task, bool $includeVideoOrder = true): ?string
     {
-        if ($task->type === PublicationTaskType::VK_END_LOOP_STORY) {
+        return $this->dependencies->blocker($task, includeVideoOrder: $includeVideoOrder)
+            ?? $this->accessReason($task);
+    }
+
+    private function accessReason(PublicationTask $task): ?string
+    {
+        if (in_array($task->type, [PublicationTaskType::VK_END_LOOP_STORY, PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO], true)) {
             return null;
         }
 
@@ -40,11 +50,8 @@ final class PostingTaskGate
         if ($offer && ($offer->is_draft || OfferSnapshots::superseded($offer))) {
             return self::OUTDATED;
         }
-        if ($reason = (new PublicationTaskDependencyResolver)->blocker($task)) {
-            return $reason;
-        }
         if ($channel === 'ok') {
-            return (new OkPublicationAccess)->reason($task);
+            return $this->okAccess->reason($task);
         }
         if ($channel === 'vk') {
             $user = $agent?->vkUser;
@@ -58,25 +65,25 @@ final class PostingTaskGate
 
     public function check(PublicationTask $task, bool $logFailure = false): bool
     {
-        if ($task->dependent_task_id && (new PublicationTaskDependencyResolver)->blocker($task) !== null) {
+        if ($task->dependent_task_id && $this->dependencies->blocker($task) !== null) {
             $task->update(['status' => PublicationTaskStatus::WAITING]);
 
             return false;
         }
-        $reason = $this->reason($task);
+        $reason = $this->accessReason($task);
         if ($reason === null) {
             return true;
         }
 
         if (in_array($reason, [self::ARCHIVED, self::OUTDATED], true)) {
-            (new PublicationTaskDependencyResolver)->cancelBranch($task, $reason);
+            $this->dependencies->cancelBranch($task, $reason);
         } else {
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
             if ($logFailure) {
                 Log::channel($task->type->logChannel())->warning($reason, ['task_id' => $task->id]);
             }
         }
-        Log::channel('job')->warning('Отправка задачи остановлена', ['task_id' => $task->id]);
+        Log::channel('job')->warning(strtoupper($task->publication->channel).': '.$task->type->label().' — выполнение остановлено', ['task_id' => $task->id]);
 
         return false;
     }

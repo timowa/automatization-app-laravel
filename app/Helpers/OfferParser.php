@@ -108,15 +108,16 @@ final class OfferParser
         ?string $skipReason = null,
         ?array $payload = null,
     ): OfferData {
-        $imageUrls = [];
+        $photos = [];
         foreach ($data['photos'] ?? [] as $photo) {
-            $image = trim((string) ($photo['url'] ?? ''));
-            if ($this->isMediaUrl($image)) {
-                $imageUrls[] = $image;
+            $url = trim((string) ($photo['url'] ?? ''));
+            if ($this->isMediaUrl($url)) {
+                $photos[] = ['url' => $url, 'type' => $photo['type'] ?? null, 'sort_order' => count($photos)];
             }
         }
+        $videoSources = $this->videoSources($data);
 
-        $videoUrls = $this->videoUrls($data);
+        $videoUrls = $this->videoUrls($videoSources);
         $url = $data['url'] ?? null;
         if ($payload === null && is_string($url) && $url !== '') {
             $payload = ['url' => $url];
@@ -142,34 +143,50 @@ final class OfferParser
             isset($data['roomsOffered']) ? (int) $data['roomsOffered'] : null,
             isset($data['floor']) ? (int) $data['floor'] : null,
             isset($data['floors']) ? (int) $data['floors'] : null,
-            $imageUrls,
+            array_column($photos, 'url'),
             $deal,
             $category,
             $data['location'] ?? null,
             $skipReason,
             $payload,
             $videoUrls,
+            $photos,
+            $videoSources,
         );
     }
 
     /** @return list<string> */
-    private function videoUrls(array $data): array
+    private function videoUrls(array $sources): array
     {
-        $urls = [];
+        return array_values(array_unique(array_column($sources, 'url')));
+    }
+
+    private function videoSources(array $data): array
+    {
+        $sources = [];
+        $add = function (mixed $url, string $field, int|string|null $index = null, ?string $key = null, ?string $title = null) use (&$sources): void {
+            if ($this->isMediaUrl($url)) {
+                $sources[] = compact('url', 'field', 'index', 'key', 'title');
+            }
+        };
+
         foreach (['clipDownloadUrl', 'horizontalVideoDownloadUrl', 'originalReelDownloadUrl',
             'originalOverviewDownloadUrl', 'photoReelDownloadUrl'] as $field) {
-            $urls[] = $data[$field] ?? null;
+            $add($data[$field] ?? null, $field);
         }
-        foreach (array_merge($data['videos'] ?? [], $data['panoramaReels'] ?? []) as $video) {
-            if (is_array($video)) {
-                $urls[] = $video['url'] ?? null;
-                $urls[] = $video['downloadUrl'] ?? null;
-            } else {
-                $urls[] = $video;
+        foreach (['videos', 'panoramaReels'] as $field) {
+            foreach ($data[$field] ?? [] as $index => $video) {
+                if (is_array($video)) {
+                    $title = $field === 'panoramaReels' ? ($video['title'] ?? null) : null;
+                    $add($video['url'] ?? null, $field, $index, 'url', $title);
+                    $add($video['downloadUrl'] ?? null, $field, $index, 'downloadUrl', $title);
+                } else {
+                    $add($video, $field, $index);
+                }
             }
         }
 
-        return array_values(array_unique(array_filter($urls, $this->isMediaUrl(...))));
+        return $sources;
     }
 
     private function isMediaUrl(mixed $url): bool
