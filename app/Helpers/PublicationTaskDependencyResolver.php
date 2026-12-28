@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Helpers;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
+use App\Services\Vk\Video\VkVideoSettings;
 use App\Models\PublicationTask;
 use App\Services\PublicationTaskErrorPresenter;
 use Illuminate\Support\Collection;
@@ -103,6 +105,13 @@ final class PublicationTaskDependencyResolver
                 && $tasks->get($other->dependent_task_id)?->status === PublicationTaskStatus::SUCCESS);
         })) {
             return 'Ожидает завершения остальных задач публикации';
+        }
+
+        if ($task->type === PublicationTaskType::VK_UPLOAD_VIDEO
+            && ! app(VkVideoSettings::class)->get()['upload_enabled']
+            && ! DB::table('vk_video_uploads')->where('id', $task->result['upload_id'] ?? null)
+                ->whereIn('phase', ['cleanup', 'complete', 'deleted'])->exists()) {
+            return 'Загрузка видео выключена';
         }
 
         if ($includeVideoOrder && $task->type->uploadsVideo() && $tasks->contains(fn (PublicationTask $other): bool =>

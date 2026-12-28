@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
+use App\Services\Vk\Video\RegisterVkVideoSources;
 use App\Helpers\JobResolver;
 use App\Models\Offer;
 use App\Models\Publication;
@@ -71,6 +73,9 @@ final class RetryOfferFailedTasksAction
                 }
 
                 if ($locked->type->uploadsVideo()) {
+                    if ($locked->type === PublicationTaskType::VK_UPLOAD_VIDEO) {
+                        app(RegisterVkVideoSources::class)->resumeFailed((int) $locked->result['upload_id']);
+                    }
                     $locked->update(['status' => PublicationTaskStatus::WAITING, 'error' => null]);
                     $videoPublications[$locked->publication_id] = $locked->publication_id;
 

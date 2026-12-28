@@ -247,7 +247,6 @@ it('retries only proven pre-send failures with the same allocation and stops at 
     $data = array_replace($this->offerData, ['clipDownloadUrl' => $this->url]);
     $this->postJson('/offer', ['offers' => [$data]])->assertOk();
     finishVkVideoChecks();
-    DB::table('publication_tasks')->where('type', PublicationTaskType::VK_POST->value)->update(['status' => 'failed']);
     $this->transport->shouldReceive('download')->once()->andReturnUsing(
         fn (string $url, string $part): int => file_put_contents($part, $this->fixture),
     );
@@ -309,7 +308,6 @@ it('plans, transfers, confirms and cleans each supported video source independen
     expectVideoTransfer($this);
     $this->transport->shouldReceive('lookup')->once()->with('synthetic-52', 55552, 192)->andReturn(playableVkVideo());
 
-    DB::table('publication_tasks')->where('type', PublicationTaskType::VK_POST->value)->update(['status' => 'failed']);
     foreach (['ready', 'reserved', 'confirming', 'cleanup', 'complete'] as $phase) {
         videoStep($this);
         expect(videoWork()->phase)->toBe($phase);
@@ -545,40 +543,93 @@ it('stops before transfer when video access is revoked after reservation', funct
     $this->artisan('vk:review-video', ['id' => videoWork()->id, '--recheck' => true])->assertFailed();
 });
 
-it('downloads a missing file again and gets a new VK upload address before sending', function (bool $legacy): void {
+it('restores a lost file without reserving another VK video', function (): void {
     $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['photoReelDownloadUrl' => $this->url])]])->assertOk();
     finishVkVideoChecks();
-    $this->transport->shouldReceive('download')->twice()->with($this->url, Mockery::type('string'), config('vk-video.max_bytes'))
+    expectVideoTransfer($this);
+    $this->transport->shouldReceive('download')->once()->with($this->url, Mockery::type('string'), config('vk-video.max_bytes'))
         ->andReturnUsing(fn (string $url, string $part): int => file_put_contents($part, $this->fixture));
-    $this->transport->shouldReceive('checkAccess')->times(3)->with('synthetic-52', 55552);
-    $this->transport->shouldReceive('reserve')->twice()->with('synthetic-52', Mockery::type('int'))->andReturn(
-        ['owner_id' => 55552, 'video_id' => 192, 'upload_url' => $this->uploadUrl],
-        ['owner_id' => 55552, 'video_id' => 193, 'upload_url' => $this->uploadUrl.'&fresh=1'],
-    );
-    $this->transport->shouldReceive('transfer')->once()->with($this->uploadUrl.'&fresh=1', Mockery::type('string'))
-        ->andReturn(['video_id' => 193, 'size' => strlen($this->fixture)]);
-    $this->transport->shouldReceive('lookup')->once()->with('synthetic-52', 55552, 193)
-        ->andReturn(array_replace(playableVkVideo(), ['id' => 193]));
+    $this->transport->shouldReceive('lookup')->once()->with('synthetic-52', 55552, 192)->andReturn(playableVkVideo());
 
     videoStep($this);
     videoStep($this);
     File::delete(File::files(config('vk-video.directory'))[0]->getPathname());
-    if ($legacy) {
-        DB::table('vk_video_uploads')->update([
-            'phase' => 'review', 'error_code' => 'reserved_file_missing', 'upload_url' => null, 'next_at' => null,
-        ]);
-    } else {
+    foreach (['reserved', 'confirming', 'cleanup', 'complete'] as $phase) {
         videoStep($this);
-        expect(videoWork()->phase)->toBe('download')->and(videoWork()->video_id)->toBeNull();
+        expect(videoWork()->phase)->toBe($phase)->and(videoWork()->video_id)->toEqual(192);
+        $this->travel(61)->seconds();
     }
-    foreach (['ready', 'reserved', 'confirming', 'cleanup', 'complete'] as $phase) {
-        videoStep($this);
+    expect(File::files(config('vk-video.directory')))->toBe([]);
+});
+
+it('preserves a legacy reservation without an upload address for manual review', function (): void {
+    $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['clipDownloadUrl' => $this->url])]])->assertOk();
+    finishVkVideoChecks();
+    DB::table('vk_video_uploads')->update([
+        'phase' => 'review', 'error_code' => 'reserved_file_missing', 'video_id' => 192, 'next_at' => null,
+    ]);
+    $this->transport->shouldNotReceive('reserve', 'download', 'transfer');
+    videoStep($this);
+    expect(videoWork()->phase)->toBe('review')->and(videoWork()->video_id)->toBe(192);
+});
+
+it('requires a successful post even when the processor is called directly', function (): void {
+    $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['clipDownloadUrl' => $this->url])]])->assertOk();
+    finishVkVideoChecks();
+    DB::table('publication_tasks')->where('type', PublicationTaskType::VK_POST->value)->update(['status' => 'failed']);
+    $this->transport->shouldNotReceive('download', 'reserve', 'transfer');
+    videoStep($this);
+    expect(videoWork()->phase)->toBe('cancelled');
+});
+
+it('parks a queued upload until recovery and finishes cleanup during a pause', function (): void {
+    $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['clipDownloadUrl' => $this->url])]])->assertOk();
+    finishVkVideoChecks();
+    $settings = app(\App\Services\Vk\Video\VkVideoSettings::class);
+    $task = Offer::sole()->publication->tasks()->where('type', PublicationTaskType::VK_UPLOAD_VIDEO)->sole();
+    $settings->save(false, false);
+    app()->call([Queue::pushed(UploadPublicationVideoJob::class)->first(), 'handle']);
+    $this->artisan('posting:recover')->assertSuccessful();
+    expect($task->fresh()->status->value)->toBe('waiting')->and(videoWork()->phase)->toBe('download');
+    Queue::assertPushed(UploadPublicationVideoJob::class, 1);
+
+    $settings->save(true, false);
+    $this->artisan('posting:recover')->assertSuccessful();
+    Queue::assertPushed(UploadPublicationVideoJob::class, 2);
+    $job = Queue::pushed(UploadPublicationVideoJob::class)->last();
+    expectVideoTransfer($this);
+    $this->transport->shouldReceive('lookup')->once()->andReturn(playableVkVideo());
+    foreach (['ready', 'reserved', 'confirming', 'cleanup'] as $phase) {
+        app()->call([$job, 'handle']);
         expect(videoWork()->phase)->toBe($phase);
         $this->travel(61)->seconds();
     }
-    expect(videoWork()->video_id)->toEqual(193)
+    $settings->save(false, false);
+    app()->call([$job, 'handle']);
+    expect(videoWork()->phase)->toBe('complete')->and($task->fresh()->status->value)->toBe('success')
         ->and(File::files(config('vk-video.directory')))->toBe([]);
-})->with([false, true]);
+});
+
+it('deletes a shared video only after both objects have been archived', function (): void {
+    $first = array_replace($this->offerData, ['clipDownloadUrl' => $this->url]);
+    $second = array_replace($first, ['id' => 54367, 'code' => '219-99261232']);
+    $this->postJson('/offer', ['offers' => [$first, $second]])->assertOk();
+    finishVkVideoChecks();
+    DB::table('publication_tasks')->update(['status' => 'success']);
+    DB::table('vk_video_uploads')->update(['phase' => 'complete', 'video_id' => 192, 'confirmed_at' => now(), 'next_at' => null]);
+    app(\App\Services\Vk\Video\VkVideoSettings::class)->save(true, true);
+    foreach ([$first, $second] as $index => $data) {
+        $this->postJson('/offer', ['offers' => [array_replace($data, ['status' => 'архив'])]])->assertOk();
+        $task = Offer::latest('id')->firstOrFail()->publication->tasks()->where('type', PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO)->sole();
+        if ($index === 1) {
+            $this->transport->shouldReceive('checkAccess')->once()->with('synthetic-52', 55552);
+            $this->transport->shouldReceive('delete')->once()->with('synthetic-52', 55552, 192);
+        }
+        app()->call([Queue::pushed(\App\Jobs\DeleteVideosFromArchivePost::class)->last(), 'handle']);
+        expect($task->fresh()->status->value)->toBe($index === 0 ? 'skipped' : 'success')
+            ->and(videoWork()->deleted_at !== null)->toBe($index === 1);
+    }
+});
 
 it('ignores a previously queued attachment without touching the publication', function (): void {
     $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['clipDownloadUrl' => $this->url])]])->assertOk();
@@ -632,3 +683,22 @@ it('plans one independent archive deletion task per video and checks the setting
         ->and($visible[$tasks[1]->id]['status'])->toBe('success')
         ->and($visible[$tasks[1]->id]['title'])->toContain('video55552_193');
 });
+
+it('retries a failed download without reopening an uncertain reservation', function (string $phase): void {
+    $this->postJson('/offer', ['offers' => [array_replace($this->offerData, ['clipDownloadUrl' => $this->url])]])->assertOk();
+    finishVkVideoChecks();
+    $offer = Offer::sole();
+    $offer->publication->tasks()->where('type', PublicationTaskType::VK_UPLOAD_VIDEO)->update(['status' => 'failed']);
+    DB::table('vk_video_uploads')->update(['phase' => $phase, 'next_at' => null, 'attempts' => 3]);
+    app(\App\Actions\RetryOfferFailedTasksAction::class)->execute($offer, 'vk');
+    expect(videoWork()->phase)->toBe($phase === 'failed' ? 'download' : 'review')
+        ->and(videoWork()->next_at !== null)->toBe($phase === 'failed');
+    $this->transport->shouldNotReceive('reserve', 'transfer');
+    if ($phase === 'failed') {
+        $this->transport->shouldReceive('download')->once()->andReturnUsing(
+            fn (string $url, string $part): int => file_put_contents($part, $this->fixture),
+        );
+    }
+    app()->call([Queue::pushed(UploadPublicationVideoJob::class)->last(), 'handle']);
+    expect(videoWork()->phase)->toBe($phase === 'failed' ? 'ready' : 'review');
+})->with(['failed', 'review']);

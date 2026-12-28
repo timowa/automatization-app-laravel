@@ -57,7 +57,7 @@ class CreatePublicationAction
                     'depends_on' => $parent !== null && in_array($parent, $types, true) ? [$parent->value] : [],
                 ];
             }
-            $this->createPlan($publication, [...$actions, ...$this->archiveVideos->actions($offer)]);
+            $this->createPlan($publication, [...$actions, ...($internalOnly ? [] : $this->archiveVideos->actions($offer))]);
 
             return $publication;
         });

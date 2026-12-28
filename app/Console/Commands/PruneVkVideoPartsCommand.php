@@ -18,7 +18,7 @@ final class PruneVkVideoPartsCommand extends Command
 
     public function handle(ProcessVkVideo $videos): int
     {
-        DB::table('vk_video_uploads')->where('phase', 'cleanup')->whereNotNull('deleted_at')
+        DB::table('vk_video_uploads')->where('phase', 'cleanup')
             ->where('next_at', '<=', now())->select('id')->eachById(fn (object $upload) => $videos->execute($upload->id));
 
         $directory = config('vk-video.directory');

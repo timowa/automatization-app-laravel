@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
+use App\Enums\PublicationTaskType;
+use Illuminate\Support\Facades\DB;
 use App\Exceptions\NotFoundException;
 use App\Helpers\PublicationTaskDependencyResolver;
 use App\Helpers\ScenarioVkPostTemplateResolver;
@@ -45,6 +47,22 @@ class CreateVkPostJob implements ShouldQueue
         private readonly int $taskId,
         private readonly int $floodAttempt = 0,
     ) {}
+
+    // После обновления старые фото могут иметь номер без подтверждённого владельца.
+    private function restoreImageDependency(PublicationTask $post): bool
+    {
+        return DB::transaction(function () use ($post): bool {
+            $updated = $post->parentTask()->where('publication_id', $post->publication_id)
+                ->where('type', PublicationTaskType::VK_UPLOAD_IMAGES)
+                ->where('status', PublicationTaskStatus::SUCCESS)
+                ->update(['status' => PublicationTaskStatus::PENDING, 'error' => null]);
+            if ($updated === 1) {
+                $post->update(['status' => PublicationTaskStatus::WAITING, 'error' => null]);
+            }
+
+            return $updated === 1;
+        });
+    }
 
     public function handle(VkApiService $vkApi,
         ScenarioVkPostTemplateResolver $templateResolver,
@@ -101,6 +119,12 @@ class CreateVkPostJob implements ShouldQueue
             $ownerId = (int) $vkUser->vk_user_id;
             $selected = app(PostPhotoSelector::class)->select($images, 10, $ownerId);
             if ($selected === [] && $images->isNotEmpty()) {
+                if ($images->contains(fn (OfferImage $image): bool => $image->media_id > 0 && $image->vk_owner_id !== $ownerId)
+                    && $this->restoreImageDependency($task)) {
+                    $taskDispatcher->dispatch($task->publication_id);
+
+                    return;
+                }
                 throw new NotFoundException('Нет загруженных фотографий для текущего аккаунта');
             }
             $attachments = array_map(fn (OfferImage $image) => "photo{$ownerId}_{$image->media_id}", $selected);

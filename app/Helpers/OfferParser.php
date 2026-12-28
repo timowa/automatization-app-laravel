@@ -109,10 +109,10 @@ final class OfferParser
         ?array $payload = null,
     ): OfferData {
         $photos = [];
-        foreach ($data['photos'] ?? [] as $index => $photo) {
+        foreach ($data['photos'] ?? [] as $photo) {
             $url = trim((string) ($photo['url'] ?? ''));
             if ($this->isMediaUrl($url)) {
-                $photos[] = ['url' => $url, 'type' => $photo['type'] ?? null, 'sort_order' => $index];
+                $photos[] = ['url' => $url, 'type' => $photo['type'] ?? null, 'sort_order' => count($photos)];
             }
         }
         $videoSources = $this->videoSources($data);
