@@ -146,7 +146,7 @@ class UploadVkImagesJob implements ShouldQueue
                 }
 
                 $image->update(['media_id' => $mediaId, 'vk_owner_id' => $ownerId, 'vk_save_pending' => false]);
-                Log::channel('job')->info('Изображение загружено', [
+                Log::channel('job')->info('VK: Изображение загружено', [
                     'offer' => $offer->code,
                     'image_id' => $image->id,
                     'media_id' => $mediaId,
@@ -155,7 +155,7 @@ class UploadVkImagesJob implements ShouldQueue
 
             if ($failedImages > 0 && isset(self::RETRY_DELAYS[$this->floodAttempt])) {
                 $this->scheduleRetry($task, $this->floodAttempt + 1, self::RETRY_DELAYS[$this->floodAttempt] + random_int(0, 3));
-                Log::channel('job')->warning('Загрузка недостающих фотографий отложена', [
+                Log::channel('job')->warning('VK: Загрузка недостающих фотографий отложена', [
                     'task_id' => $task->id,
                     'failed_count' => $failedImages,
                 ]);
@@ -192,7 +192,7 @@ class UploadVkImagesJob implements ShouldQueue
             }
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
-            Log::channel('job')->info('Изображения оффера загружены', [
+            Log::channel('job')->info('VK: Изображения оффера загружены', [
                 'offer' => $offer->code,
                 'count' => $pendingImages->count(),
             ]);
@@ -211,7 +211,7 @@ class UploadVkImagesJob implements ShouldQueue
                 'error_type' => $error::class,
                 'error_code' => $error instanceof VKApiException ? $error->getErrorCode() : null,
             ]);
-            Log::channel('job')->warning('Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка загрузки изображений оффера', ['task_id' => $this->taskId]);
         }
     }
 }

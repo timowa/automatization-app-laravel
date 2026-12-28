@@ -100,6 +100,7 @@ final class PublicationAudit
             return false;
         }
         return match ($task->type) {
+            Type::VK_CHECK_VIDEOS, Type::OK_CHECK_VIDEOS => true,
             Type::VK_POST => DB::table('vk_posts')->where('task_id', $task->id)->where('offer_id', $offer->id)->where('post_id', '>', 0)->exists(),
             Type::VK_STORY, Type::VK_LOOP_STORY => isset($task->result['vk_creation']['story']),
             Type::VK_REPOST => ! empty($task->result['vk_reposts']),

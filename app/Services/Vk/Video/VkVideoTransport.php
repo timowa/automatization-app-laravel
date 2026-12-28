@@ -24,7 +24,7 @@ class VkVideoTransport
 
     public function download(string $url, string $part, int $limit): int
     {
-        [$curl, $ip] = $this->request($url, config('vk-video.source_hosts', []), false);
+        [$curl, $ip] = $this->request($url, config('vk-video.source_hosts', []));
         $file = @fopen($part, 'xb');
         if ($file === false) {
             throw new VideoOperationFailed('storage_write_failed', true);
@@ -50,7 +50,7 @@ class VkVideoTransport
                 } catch (\InvalidArgumentException) {
                     throw new VideoOperationFailed('redirect_forbidden');
                 }
-                [$curl, $ip] = $this->request($url, [...config('vk-video.source_hosts', []), self::DELIVERY_HOST], false);
+                [$curl, $ip] = $this->request($url, [...config('vk-video.source_hosts', []), self::DELIVERY_HOST]);
             }
         } finally {
             fclose($file);
@@ -138,20 +138,15 @@ class VkVideoTransport
         return $this->sdk()->video()->save($token, [
             'name' => 'Объект · видео '.$workId,
             'wallpost' => 0,
-            'privacy_view' => ['only_me'],
+            'privacy_view' => ['all'],
             'privacy_comment' => ['only_me'],
             'no_comments' => 1,
         ]);
     }
 
-    public function checkUploadAddress(string $url): void
-    {
-        $this->allowedHost($url, config('vk-video.upload_domains', []), true);
-    }
-
     public function transfer(string $url, string $path): array
     {
-        [$curl, $ip] = $this->request($url, config('vk-video.upload_domains', []), true);
+        [$curl, $ip] = $this->request($url);
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
         $extension = match ($mime) {
             'video/webm' => 'webm',
@@ -196,65 +191,11 @@ class VkVideoTransport
         return $result['items'][0] ?? null;
     }
 
-    public function attachToPost(string $token, int $owner, int $postId, int $video): void
+    public function delete(string $token, int $owner, int $video): void
     {
-        $sdk = $this->sdk();
-        $result = $sdk->wall()->getById($token, ['posts' => ["{$owner}_{$postId}"]]);
-        $post = ($result['items'] ?? $result)[0] ?? null;
-        if ((int) ($post['owner_id'] ?? 0) !== $owner || (int) ($post['id'] ?? 0) !== $postId) {
-            throw new VideoOperationFailed('post_not_found', true);
-        }
-
-        $target = "video{$owner}_{$video}";
-        $attachments = [];
-        $lastPhoto = null;
-        foreach ($post['attachments'] ?? [] as $attachment) {
-            $type = $attachment['type'] ?? '';
-            $media = $attachment[$type] ?? [];
-            if ($type === 'link' && ! empty($media['url'])) {
-                $attachments[] = $media['url'];
-                continue;
-            }
-            if (! preg_match('/\A[a-z_]+\z/', $type) || ! isset($media['owner_id'], $media['id'])) {
-                throw new VideoOperationFailed('post_attachment_unsupported');
-            }
-            $reference = sprintf('%s%d_%d', $type, $media['owner_id'], $media['id']);
-            if ($reference === $target) {
-                $this->makeVideoVisible($sdk, $token, $owner, $video);
-                return;
-            }
-            if ($type === 'photo') {
-                $lastPhoto = count($attachments);
-            }
-            $attachments[] = empty($media['access_key']) ? $reference : $reference.'_'.$media['access_key'];
-        }
-        if ($lastPhoto === null && count($attachments) >= 10) {
-            throw new VideoOperationFailed('post_media_limit');
-        }
-
-        if ($lastPhoto === null) {
-            $attachments[] = $target;
-        } else {
-            $attachments[$lastPhoto] = $target;
-        }
-        $result = $sdk->wall()->edit($token, [
-            'owner_id' => $owner,
-            'post_id' => $postId,
-            'message' => $post['text'] ?? '',
-            'attachments' => $attachments,
-        ]);
-        if ((int) ($result['post_id'] ?? 0) !== $postId) {
-            throw new VideoOperationFailed('post_edit_unconfirmed', true);
-        }
-
-        $this->makeVideoVisible($sdk, $token, $owner, $video);
-    }
-
-    private function makeVideoVisible(VKApiClient $sdk, string $token, int $owner, int $video): void
-    {
-        $result = $sdk->video()->edit($token, ['owner_id' => $owner, 'video_id' => $video, 'privacy_view' => ['all']]);
+        $result = $this->sdk()->video()->delete($token, ['owner_id' => $owner, 'video_id' => $video]);
         if ($result !== 1) {
-            throw new VideoOperationFailed('video_visibility_unconfirmed', true);
+            throw new VideoOperationFailed('video_delete_unconfirmed');
         }
     }
 
@@ -290,9 +231,14 @@ class VkVideoTransport
     }
 
     /** @return array{CurlHandle, string} */
-    private function request(string $url, array $allowed, bool $allowSubdomains): array
+    private function request(string $url, ?array $sourceHosts = null): array
     {
-        $host = $this->allowedHost($url, $allowed, $allowSubdomains);
+        $host = $this->httpsHost($url);
+        if ($sourceHosts !== null && ! in_array($host, array_map(
+            static fn (string $domain): string => strtolower(trim($domain)), $sourceHosts
+        ), true)) {
+            throw new VideoOperationFailed('host_forbidden');
+        }
         // Pin a validated IPv4 address. IPv6-only hosts and private answers fail closed.
         $records = $this->resolve($host);
         $ipv4 = [];
@@ -326,7 +272,7 @@ class VkVideoTransport
         return [$curl, $ip];
     }
 
-    private function allowedHost(string $url, array $allowed, bool $allowSubdomains): string
+    private function httpsHost(string $url): string
     {
         $parts = parse_url($url);
         $host = strtolower($parts['host'] ?? '');
@@ -334,18 +280,6 @@ class VkVideoTransport
             || isset($parts['fragment']) || ($parts['port'] ?? 443) !== 443
             || strpbrk($url, "\\ \r\n\t\0") !== false || ! preg_match('/\A[a-z0-9.-]+\z/', $host)) {
             throw new VideoOperationFailed('address_forbidden');
-        }
-
-        $trusted = false;
-        foreach ($allowed as $domain) {
-            $domain = strtolower(trim($domain));
-            if ($domain !== '' && ($host === $domain || ($allowSubdomains && str_ends_with($host, '.'.$domain)))) {
-                $trusted = true;
-                break;
-            }
-        }
-        if (! $trusted) {
-            throw new VideoOperationFailed('host_forbidden');
         }
 
         return $host;

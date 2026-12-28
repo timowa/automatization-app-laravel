@@ -38,7 +38,7 @@ trait MarksPublicationTaskFailedOnJobFailure
             'error' => $message,
         ]);
 
-        Log::channel('job')->warning('Задача прервана и переведена в ошибку', [
+        Log::channel('job')->warning(strtoupper($task->publication?->channel ?? 'app').': '.$task->type->label().' — выполнение прервано', [
             'task_id' => $this->taskId,
         ]);
 

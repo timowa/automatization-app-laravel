@@ -148,7 +148,7 @@ class AgentController extends Controller
             'wish_happy_birthday_female' => false,
         ]);
 
-        Log::channel('job')->info('Агент создан', ['agent_id' => $agent->id, 'name' => $agent->name]);
+        Log::channel('job')->info('APP: Агент создан', ['agent_id' => $agent->id, 'name' => $agent->name]);
 
         viewJson(true, ['Агент создан'], '/agents/edit/'.$agent->id);
     }
@@ -205,7 +205,7 @@ class AgentController extends Controller
 
         $setting->refresh()->load('welcomeCard');
 
-        Log::channel('job')->info('Настройки агента обновлены', [
+        Log::channel('job')->info('VK: Настройки агента обновлены', [
             'agent_id' => $id,
             'wish_happy_birthday_male' => $wishMale,
             'wish_happy_birthday_female' => $wishFemale,
@@ -293,7 +293,7 @@ class AgentController extends Controller
         } catch (\Throwable $e) {
             $storeWelcomeCard->cleanupLocalFiles($paths);
 
-            Log::channel('job')->warning('Ошибка загрузки визитки автоприветствия', [
+            Log::channel('job')->warning('VK: Ошибка загрузки визитки автоприветствия', [
                 'agent_id' => $agent->id,
             ]);
             Log::channel('vk-cards')->error('Цикл загрузки визитки: ошибка', [
@@ -320,7 +320,7 @@ class AgentController extends Controller
             ], 422);
         }
 
-        Log::channel('job')->info('Визитка автоприветствия загружена', [
+        Log::channel('job')->info('VK: Визитка автоприветствия загружена', [
             'agent_id' => $agent->id,
             'media_id' => $card->media_id,
             'card_id' => $card->id,
@@ -450,7 +450,7 @@ class AgentController extends Controller
             app(SyncVkUserAction::class)->execute($vkUser);
         }
 
-        Log::channel('job')->info('Агент обновлен', ['agent_id' => $id, 'name' => $agent->name]);
+        Log::channel('job')->info('APP: Агент обновлен', ['agent_id' => $id, 'name' => $agent->name]);
 
         return response()->json([
             'success' => true,
@@ -471,7 +471,7 @@ class AgentController extends Controller
 
         $agent->delete();
 
-        Log::channel('job')->info('Агент удален', ['agent_id' => $id]);
+        Log::channel('job')->info('APP: Агент удален', ['agent_id' => $id]);
 
         viewJson(true, ['Агент удалён'], '/agents');
     }
@@ -512,7 +512,7 @@ class AgentController extends Controller
         $vkUser->is_token_available = true;
         $vkUser->save();
 
-        Log::channel('job')->info('Токен агента обновлён', [
+        Log::channel('job')->info('VK: Токен агента обновлён', [
             'agent_id' => $id,
             'vk_user_id' => $vkUser->vk_user_id,
         ]);
@@ -539,7 +539,7 @@ class AgentController extends Controller
             $vkApi->setToken($token);
             $response = $vkApi->getClient()->account()->getAppPermissions($token);
 
-            Log::channel('job')->info('Получены права токена агента', [
+            Log::channel('job')->info('VK: Получены права токена агента', [
                 'agent_id' => $id,
                 'vk_user_id' => $vkUser->vk_user_id,
             ]);

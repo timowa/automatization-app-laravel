@@ -466,7 +466,7 @@ document.addEventListener('DOMContentLoaded', function () {
             svg = `@include('partials.task-icon-unavailable')`;
         }
 
-        return `<span class="inline-flex cursor-pointer" title="${escapeAttr(task.tooltip || task.status_label)}">${svg}</span>`;
+        return `<span class="inline-flex cursor-pointer" title="${escapeAttr(task.error || task.tooltip || task.status_label)}">${svg}</span>`;
     };
 
     const renderTasksHtml = (tasks) => {
@@ -483,7 +483,6 @@ document.addEventListener('DOMContentLoaded', function () {
                         ${taskChannelIcons.get(task.channel) ?? ''}
                         <span>${escapeAttr(task.title)}</span>
                     </div>
-                    ${task.error ? `<div class="mt-1 text-xs text-gray-600">${escapeAttr(task.error)}</div>` : ''}
                 </td>
                 <td class="px-2 py-1 text-gray-600">${escapeAttr(task.status_label)}</td>
                 <td class="px-2 py-1 whitespace-nowrap">${escapeAttr(task.finished_at)}</td>

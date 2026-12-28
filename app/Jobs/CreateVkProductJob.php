@@ -92,7 +92,7 @@ class CreateVkProductJob implements ShouldQueue
             }
             if ($offerCity === null) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
-                Log::channel('job')->info('Товары не созданы: у оффера не указан город', [
+                Log::channel('job')->info('VK: Товары не созданы: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
                 $taskDependencyResolver->release($this->taskId);
@@ -107,7 +107,7 @@ class CreateVkProductJob implements ShouldQueue
             }
             if ($cityGroupIds === []) {
                 $task->update(['status' => PublicationTaskStatus::SKIPPED, 'error' => null]);
-                Log::channel('job')->info('Товары не созданы: нет групп для города', [
+                Log::channel('job')->info('VK: Товары не созданы: нет групп для города', [
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
                 ]);
@@ -219,7 +219,7 @@ class CreateVkProductJob implements ShouldQueue
                     'status' => PublicationTaskStatus::FAILED,
                     'error' => $this->productFailureMessage($failureMessages),
                 ]);
-                Log::channel('job')->warning('Ошибка создания товаров по офферу', [
+                Log::channel('job')->warning('VK: Ошибка создания товаров по офферу', [
                     'task_id' => $this->taskId,
                     'failed_groups' => $failedGroups,
                 ]);
@@ -229,7 +229,7 @@ class CreateVkProductJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
 
-            Log::channel('job')->info('Товары по офферу созданы', [
+            Log::channel('job')->info('VK: Товары по офферу созданы', [
                 'offer' => $offer->code,
             ]);
 
@@ -241,7 +241,7 @@ class CreateVkProductJob implements ShouldQueue
                 'exception' => $e,
                 'task_id' => $this->taskId,
             ]);
-            Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
@@ -256,7 +256,7 @@ class CreateVkProductJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
@@ -267,7 +267,7 @@ class CreateVkProductJob implements ShouldQueue
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания товаров по офферу', ['task_id' => $this->taskId]);
         }
     }
 

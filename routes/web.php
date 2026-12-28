@@ -59,6 +59,7 @@ Route::middleware(AdminAuthMiddleware::class)->group(function () {
     Route::get('/offers/{offer}/status', [OfferAdminController::class, 'status'])->whereNumber('offer')->name('offers.status');
     Route::post('/offers/{offer}/retry', [OfferAdminController::class, 'retry'])->whereNumber('offer')->name('offers.retry');
     Route::get('/misc', [MiscController::class, 'index'])->name('misc');
+    Route::put('/misc/video', [MiscController::class, 'updateVideo'])->name('misc.video.update');
     Route::post('/misc/groups', [ChannelGroupController::class, 'store'])->name('misc.groups.store');
     Route::put('/misc/groups/{group}', [ChannelGroupController::class, 'update'])->whereNumber('group')->name('misc.groups.update');
     Route::delete('/misc/groups/{group}', [ChannelGroupController::class, 'destroy'])->whereNumber('group')->name('misc.groups.destroy');

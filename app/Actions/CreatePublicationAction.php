@@ -9,6 +9,7 @@ use App\Models\Offer;
 use App\Models\Publication;
 use App\Scenarios\Scenario;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Vk\Video\PlanVkArchiveVideoDeletion;
 use Illuminate\Support\Facades\DB;
 
 class CreatePublicationAction
@@ -16,6 +17,7 @@ class CreatePublicationAction
     public function __construct(
         private PublicationTaskDependenceInspector $dependenceInspector,
         private TaskDispatcher $taskDispatcher,
+        private PlanVkArchiveVideoDeletion $archiveVideos,
     ) {}
 
     public function execute(Offer $offer, Scenario $scenario): void
@@ -55,7 +57,7 @@ class CreatePublicationAction
                     'depends_on' => $parent !== null && in_array($parent, $types, true) ? [$parent->value] : [],
                 ];
             }
-            $this->createPlan($publication, $actions);
+            $this->createPlan($publication, [...$actions, ...$this->archiveVideos->actions($offer)]);
 
             return $publication;
         });
@@ -63,6 +65,14 @@ class CreatePublicationAction
 
     public function createPlan(Publication $publication, array $actions): void
     {
+        if ($publication->channel === 'vk') {
+            $post = collect($actions)->firstWhere('type', PublicationTaskType::VK_POST);
+            if ($post !== null) {
+                $videoCheck = PublicationTaskType::VK_CHECK_VIDEOS;
+                $actions[] = ['id' => $videoCheck->value, 'type' => $videoCheck, 'depends_on' => [$post['id']]];
+            }
+        }
+
         // Сохраняем состав плана до создания задач, пока не изменились группы и правила.
         $publication->update(['metadata' => [
             ...($publication->metadata ?? []),

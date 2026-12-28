@@ -11,54 +11,6 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
-it('replaces the last photo in place and avoids editing the post a second time', function (int $photoCount): void {
-    $photos = $photoCount ? array_map(fn (int $id) => ['type' => 'photo', 'photo' => ['owner_id' => 55552, 'id' => $id]], range(1, $photoCount)) : [];
-    $video = ['type' => 'video', 'video' => ['owner_id' => 55552, 'id' => 192]];
-    $link = ['type' => 'link', 'link' => ['url' => 'https://example.test/property']];
-    $attachments = [...$photos, $link];
-    $remainingPhotos = array_slice($photos, 0, -1);
-    $edited = $photoCount ? [...$remainingPhotos, $video, $link] : [$link, $video];
-    $fullWithoutPhotos = array_map(fn (int $id) => ['type' => 'video', 'video' => ['owner_id' => 55552, 'id' => $id]], range(1, 10));
-    $post = ['owner_id' => 55552, 'id' => 42, 'text' => 'Объект', 'attachments' => $attachments];
-    $response = fn (array $post) => new Response(200, [], json_encode(['response' => ['items' => [$post]]]));
-    $http = new MockHandler([
-        $response($post),
-        new Response(200, [], '{"response":{"post_id":42}}'),
-        new Response(200, [], '{"response":1}'),
-        $response(array_replace($post, ['attachments' => $edited])),
-        new Response(200, [], '{"response":1}'),
-        $response(array_replace($post, ['attachments' => $fullWithoutPhotos])),
-    ]);
-    $requests = [];
-    $stack = HandlerStack::create(function ($request, $options) use (&$requests, $http) {
-        $requests[] = $request;
-
-        return $http($request, $options);
-    });
-    $transport = new class($stack) extends VkVideoTransport
-    {
-        public function __construct(private HandlerStack $stack) {}
-
-        protected function handler(): HandlerStack
-        {
-            return clone $this->stack;
-        }
-    };
-
-    $transport->attachToPost('test-token', 55552, 42, 192);
-    $transport->attachToPost('test-token', 55552, 42, 192);
-    expect(fn () => $transport->attachToPost('test-token', 55552, 42, 192))
-        ->toThrow(VideoOperationFailed::class, 'post_media_limit');
-    expect(array_map(fn ($request) => $request->getUri()->getPath(), $requests))
-        ->toBe(['/method/wall.getById', '/method/wall.edit', '/method/video.edit', '/method/wall.getById', '/method/video.edit', '/method/wall.getById']);
-    parse_str((string) $requests[1]->getBody(), $edit);
-    $references = array_map(fn (array $photo) => 'photo55552_'.$photo['photo']['id'], $remainingPhotos);
-    expect($edit['message'])->toBe('Объект')
-        ->and($edit['attachments'])->toBe(implode(',', $photoCount
-            ? [...$references, 'video55552_192', $link['link']['url']]
-            : [$link['link']['url'], 'video55552_192']));
-})->with([10, 3, 0]);
-
 it('fully writes a direct response or follows only validated video redirects', function (array $locations, array $hosts, ?string $failure): void {
     $fixture = file_get_contents(base_path('tests/Fixtures/vk-video.mp4'));
     $transport = new class($locations, $fixture) extends VkVideoTransport
@@ -147,7 +99,7 @@ it('rejects a trusted name with a private DNS answer including mixed answers', f
     [[['ipv6' => '::ffff:127.0.0.1']]],
 ]);
 
-it('uses the installed SDK with owner-only privacy, no wall post and the original owner for confirmation', function (): void {
+it('uses the installed SDK with public viewing, no wall post and the original owner for confirmation', function (): void {
     $requests = [];
     $http = new MockHandler([
         new Response(200, [], '{"response":{"users":[{"id":55552}],"permissions":16}}'),
@@ -179,9 +131,27 @@ it('uses the installed SDK with owner-only privacy, no wall post and the origina
         expect($entry['request']->getUri()->getQuery())->toBe('');
     }
     parse_str((string) $requests[1]['request']->getBody(), $save);
-    expect($save['wallpost'])->toBe('0')->and($save['privacy_view'])->toBe('only_me')
+    expect($save['wallpost'])->toBe('0')->and($save['privacy_view'])->toBe('all')
         ->and($save['access_token'])->toBe('test-token')
         ->and($save)->not->toHaveKeys(['group_id', 'link']);
     parse_str((string) $requests[2]['request']->getBody(), $lookup);
     expect($lookup['videos'])->toBe('55552_192');
+});
+
+it('resolves new VK upload hosts without a domain list', function (): void {
+    $transport = new class extends VkVideoTransport
+    {
+        public array $hosts = [];
+
+        protected function resolve(string $host): array
+        {
+            $this->hosts[] = $host;
+
+            return [];
+        }
+    };
+
+    expect(fn () => $transport->transfer('https://new-video-server.example.test/upload', 'unused.mp4'))
+        ->toThrow(VideoOperationFailed::class, 'dns_unavailable');
+    expect($transport->hosts)->toBe(['new-video-server.example.test']);
 });

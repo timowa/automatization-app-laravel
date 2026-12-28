@@ -118,26 +118,6 @@ services:
       app:
         condition: service_started
 
-
-  vk-video:
-    container_name: vk19-video
-    image: automatization-app-laravel-app
-    profiles: [video]
-    restart: unless-stopped
-    working_dir: /var/www/html
-    user: "www-data"
-    command: [php, artisan, "queue:work", vk-video, "--queue=vk-video", "--sleep=3", "--tries=1", "--timeout=150", "--max-time=3600"]
-    stop_grace_period: 180s
-    volumes:
-      - ./:/var/www/html
-    networks:
-      - vk19-network
-    depends_on:
-      mysql:
-        condition: service_healthy
-      app:
-        condition: service_started
-
 volumes:
   mysql-data:
   laravel-views:

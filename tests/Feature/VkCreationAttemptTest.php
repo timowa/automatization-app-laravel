@@ -128,7 +128,7 @@ it('logs the reason product creation failed to the VK product channel', function
     ));
     Log::shouldReceive('channel')->once()->with('job')->andReturnSelf();
     Log::shouldReceive('warning')->once()->with(
-        $hasToken ? 'Ошибка создания товаров по офферу' : 'Отправка задачи остановлена',
+        $hasToken ? 'VK: Ошибка создания товаров по офферу' : 'VK: Создание товара — выполнение остановлено',
         ['task_id' => $task->id],
     );
 

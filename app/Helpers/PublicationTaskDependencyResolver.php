@@ -62,7 +62,7 @@ final class PublicationTaskDependencyResolver
     }
 
     /** @param Collection<int, PublicationTask>|null $tasks Индекс по идентификатору задачи. */
-    public function blocker(PublicationTask $task, ?Collection $tasks = null): ?string
+    public function blocker(PublicationTask $task, ?Collection $tasks = null, bool $includeVideoOrder = true): ?string
     {
         if (! $task->dependent_task_id) {
             return null;
@@ -88,6 +88,31 @@ final class PublicationTaskDependencyResolver
             $id = $parent->dependent_task_id;
         }
 
-        return $waiting;
+        if ($waiting !== null) {
+            return $waiting;
+        }
+
+        if ($task->type->checksVideos() && $tasks->contains(function (PublicationTask $other) use ($tasks): bool {
+            if ($other->type->checksVideos() || $other->type->uploadsVideo()) {
+                return false;
+            }
+
+            return in_array($other->status, [
+                PublicationTaskStatus::PENDING, PublicationTaskStatus::QUEUED, PublicationTaskStatus::PROCESSING,
+            ], true) || ($other->status === PublicationTaskStatus::WAITING
+                && $tasks->get($other->dependent_task_id)?->status === PublicationTaskStatus::SUCCESS);
+        })) {
+            return 'Ожидает завершения остальных задач публикации';
+        }
+
+        if ($includeVideoOrder && $task->type->uploadsVideo() && $tasks->contains(fn (PublicationTask $other): bool =>
+            $other->type->uploadsVideo() && $other->id < $task->id && in_array($other->status, [
+                PublicationTaskStatus::WAITING, PublicationTaskStatus::PENDING,
+                PublicationTaskStatus::QUEUED, PublicationTaskStatus::PROCESSING,
+            ], true))) {
+            return 'Ожидает завершения загрузки предыдущего видео';
+        }
+
+        return null;
     }
 }

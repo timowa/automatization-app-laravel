@@ -4,33 +4,25 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
-use App\Services\Vk\Video\ProcessVkVideo;
+use App\Scenarios\TaskDispatcher;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use RuntimeException;
-use Throwable;
+use Illuminate\Support\Facades\DB;
 
+/** Handles previously serialized jobs by handing off to publication tasks. */
 final class UploadVkVideoJob implements ShouldQueue
 {
-    use Dispatchable;
     use Queueable;
 
-    public int $tries = 1;
+    public function __construct(private readonly int $uploadId) {}
 
-    public int $timeout = 150;
-
-    public function __construct(private readonly int $uploadId)
+    public function handle(TaskDispatcher $dispatcher): void
     {
-        $this->onConnection('vk-video')->onQueue('vk-video')->afterCommit();
-    }
+        $publications = DB::table('vk_video_sources')->where('upload_id', $this->uploadId)
+            ->distinct()->pluck('publication_id');
 
-    public function handle(ProcessVkVideo $processor): void
-    {
-        try {
-            $processor->execute($this->uploadId);
-        } catch (Throwable) {
-            throw new RuntimeException('vk_video_worker_failed');
+        foreach ($publications as $publicationId) {
+            $dispatcher->dispatch((int) $publicationId);
         }
     }
 }

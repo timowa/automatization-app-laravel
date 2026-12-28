@@ -9,6 +9,7 @@ use App\Helpers\JobResolver;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
+use App\Scenarios\TaskDispatcher;
 use App\Services\OfferHealthStatusResolver;
 use App\Services\Posting\PostingTaskGate;
 use Illuminate\Support\Facades\Bus;
@@ -21,6 +22,7 @@ final class RetryOfferFailedTasksAction
         private readonly JobResolver $jobResolver,
         private readonly OfferHealthStatusResolver $healthStatusResolver,
         private readonly PostingTaskGate $gate,
+        private readonly TaskDispatcher $dispatcher,
     ) {}
 
     public function retryPreparation(Publication $publication): void
@@ -53,18 +55,26 @@ final class RetryOfferFailedTasksAction
 
         $retried = 0;
         $reason = null;
+        $videoPublications = [];
         foreach ($failedTasks as $task) {
-            $retried += DB::transaction(function () use ($task, &$reason): int {
+            $retried += DB::transaction(function () use ($task, &$reason, &$videoPublications): int {
                 $locked = PublicationTask::lockForUpdate()->findOrFail($task->id);
                 if ($locked->status !== PublicationTaskStatus::FAILED) {
                     return 0;
                 }
 
-                $blocked = $this->gate->reason($locked);
+                $blocked = $this->gate->reason($locked, includeVideoOrder: false);
                 if ($blocked !== null) {
                     $reason = $blocked;
 
                     return 0;
+                }
+
+                if ($locked->type->uploadsVideo()) {
+                    $locked->update(['status' => PublicationTaskStatus::WAITING, 'error' => null]);
+                    $videoPublications[$locked->publication_id] = $locked->publication_id;
+
+                    return 1;
                 }
 
                 $locked->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
@@ -73,6 +83,9 @@ final class RetryOfferFailedTasksAction
 
                 return 1;
             });
+        }
+        foreach ($videoPublications as $publicationId) {
+            $this->dispatcher->dispatch($publicationId);
         }
         if ($retried === 0) {
             throw new RuntimeException($reason ?? 'Нет задач с ошибкой');

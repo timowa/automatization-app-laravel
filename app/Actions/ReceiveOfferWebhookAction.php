@@ -27,13 +27,13 @@ class ReceiveOfferWebhookAction
     public function execute(array $data): void
     {
         $dataOffers = $data['offers'];
-        Log::channel('job')->info('new Offer Request', ['count' => count($dataOffers)]);
+        Log::channel('job')->info('APP: new Offer Request', ['count' => count($dataOffers)]);
 
         foreach ($dataOffers as $v) {
             try {
                 $offerData = $this->offerParser->parse($v);
             } catch (OfferParserException $e) {
-                Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
+                Log::channel('job')->warning('APP: Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
                 Log::channel('posting')->error('Ошибка обработки объекта', [
                     'code' => $v['code'] ?? null,
                     'error_type' => $e::class,
@@ -41,7 +41,7 @@ class ReceiveOfferWebhookAction
                 $this->persistSkippedOffer($this->offerParser->buildSkippedOfferData($v, $e->getMessage()));
                 continue;
             } catch (\Throwable $th) {
-                Log::channel('job')->warning('Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
+                Log::channel('job')->warning('APP: Ошибка обработки объекта', ['code' => $v['code'] ?? null]);
                 Log::channel('posting')->error('Ошибка обработки объекта', [
                     'code' => $v['code'] ?? null,
                     'error_type' => $th::class,
@@ -60,12 +60,12 @@ class ReceiveOfferWebhookAction
                 continue;
             }
 
-            Log::channel('job')->info('Offer created', ['code' => $offerData->code, 'id' => $offer->id]);
+            Log::channel('job')->info('APP: Offer created', ['code' => $offerData->code, 'id' => $offer->id]);
 
             try {
                 event(new OfferCreatedEvent($offer->posting_previous_offer_id, $offer->id));
             } catch (\Throwable $e) {
-                Log::channel('job')->warning('Обработка оффера отложена', ['offer_id' => $offer->id]);
+                Log::channel('job')->warning('APP: Обработка оффера отложена', ['offer_id' => $offer->id]);
                 Log::channel('posting')->error('Не удалось поставить обработку оффера в очередь', [
                     'offer_id' => $offer->id,
                     'error_type' => $e::class,
@@ -89,7 +89,7 @@ class ReceiveOfferWebhookAction
         if ($previousId === null && $data->status === OfferStatus::ACTIVE
             && $data->imageUrls === [] && $data->videoUrls === []) {
             $draft = $this->persistOffer($data, draft: true);
-            Log::channel('job')->info('Черновик ожидает фото или видео', ['offer_id' => $draft->id]);
+            Log::channel('job')->info('APP: Черновик ожидает фото или видео', ['offer_id' => $draft->id]);
 
             return $draft;
         }
@@ -106,7 +106,7 @@ class ReceiveOfferWebhookAction
     private function persistSkippedOffer(OfferData $offerData, ?array $duplicatePayload = null): Offer
     {
         $offer = $this->persistOffer($offerData, duplicatePayload: $duplicatePayload);
-        Log::channel('job')->info('Offer saved without tasks', [
+        Log::channel('job')->info('APP: Offer saved without tasks', [
             'code' => $offerData->code,
             'id' => $offer->id,
         ]);

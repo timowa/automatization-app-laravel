@@ -12,7 +12,6 @@ use App\Helpers\OfferChangesDetector;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Scenarios\ScenarioResolver;
-use App\Services\Vk\Video\PlanVkVideos;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -24,7 +23,6 @@ final class PlanOfferChannels
         private OfferChangesDetector $changes,
         private ScenarioResolver $vkScenarios,
         private CreatePublicationAction $publications,
-        private PlanVkVideos $videos,
     ) {}
 
     public function execute(OfferCreatedEvent $event): void
@@ -58,7 +56,7 @@ final class PlanOfferChannels
                     DB::transaction(fn () => $this->plan($publication, $change));
                 } catch (Throwable $e) {
                     $publication->refresh()->update(['state' => 'planning_failed', 'reason' => 'Не удалось подготовить публикацию']);
-                    Log::channel('job')->warning('Ошибка подготовки публикации', ['publication_id' => $publication->id]);
+                    Log::channel('job')->warning(strtoupper($channel).': Ошибка подготовки публикации', ['publication_id' => $publication->id]);
                     Log::channel(config("posting.channels.{$publication->channel}.log_channel", 'posting'))->error('Ошибка подготовки публикации', ['publication_id' => $publication->id, 'error_type' => $e::class, 'exception' => $e]);
                 }
             }
@@ -80,10 +78,7 @@ final class PlanOfferChannels
                     'state' => 'tasks',
                     'reason' => $reason,
                 ]);
-                if ($reason === null) {
-                    $this->videos->record($offer, $publication);
-                }
-                Log::channel('job')->info('Публикация и задачи созданы', ['offer_id' => $offer->id, 'scenario' => $scenario->type()->value]);
+                Log::channel('job')->info('VK: Публикация и задачи созданы', ['offer_id' => $offer->id, 'scenario' => $scenario->type()->value]);
 
                 return;
             }
@@ -91,7 +86,9 @@ final class PlanOfferChannels
             $handler = $this->channels->handler($publication->channel);
             $history = Publication::query()
                 ->where('channel', $publication->channel)->where('state', 'tasks')
-                ->whereHas('tasks')->whereDoesntHave('tasks', fn ($tasks) => $tasks->where('status', '!=', 'success'))
+                ->whereHas('tasks')->whereDoesntHave('tasks', fn ($tasks) => $tasks
+                    ->whereNotIn('type', [PublicationTaskType::OK_CHECK_VIDEOS, PublicationTaskType::OK_UPLOAD_VIDEO])
+                    ->where('status', '!=', 'success'))
                 ->whereRelation('offer', 'code', $offer->code)->where('offer_id', '<', $offer->id);
             $plan = $handler->plan($change, $history);
             if ($plan !== null) {
@@ -105,6 +102,10 @@ final class PlanOfferChannels
                 if ($actions !== []) {
                     $this->publications->createPlan($publication, array_values($actions));
                     $publication->update(['scenario' => $plan['scenario'], 'state' => 'tasks']);
+                    Log::channel('job')->info(strtoupper($publication->channel).': Публикация и задачи созданы', [
+                        'offer_id' => $offer->id,
+                        'scenario' => $plan['scenario'],
+                    ]);
 
                     return;
                 }

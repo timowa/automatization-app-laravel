@@ -135,7 +135,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
                     $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null]);
                 });
 
-                Log::channel('job')->info('Циклическая история опубликована', [
+                Log::channel('job')->info('VK: Циклическая история опубликована', [
                     'offer_id' => $offer->id,
                     'post_id' => $post->id,
                 ]);
@@ -146,7 +146,7 @@ class CreateVkLoopStoryJob implements ShouldQueue
             $error = $e->getMessage() === VkCreationAttempt::UNCERTAIN ? VkCreationAttempt::UNCERTAIN : VkStoryPoster::safeFailure($e);
             (new VkCreationAttempt($task))->fail($error);
             Log::channel($task->type->logChannel())->warning($error, ['task_id' => $this->taskId]);
-            Log::channel('job')->warning('Ошибка публикации циклической истории', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка публикации циклической истории', ['task_id' => $this->taskId]);
 
             return;
         }

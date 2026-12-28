@@ -29,7 +29,7 @@ class TestWeeklySummaryCommand extends Command
         $vkUser = $agent->vkUser;
         if (!$vkUser || $vkUser->getToken() === '') {
             $this->error('Для агента не задан токен');
-            Log::channel('job')->warning('Тестовая сводка не запущена: не задан токен', [
+            Log::channel('job')->warning('VK: Тестовая сводка не запущена: не задан токен', [
                 'agent_id' => $agentId,
             ]);
             return self::FAILURE;

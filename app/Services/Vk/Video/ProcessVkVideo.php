@@ -22,7 +22,11 @@ final class ProcessVkVideo
 {
     public const LEASE_SECONDS = 200;
 
-    public function __construct(private VkVideoTransport $transport, private ChannelRegistry $channels) {}
+    public function __construct(
+        private VkVideoTransport $transport,
+        private ChannelRegistry $channels,
+        private VkVideoSettings $settings,
+    ) {}
 
     public function execute(int $id): void
     {
@@ -47,7 +51,6 @@ final class ProcessVkVideo
             if ($this->leased($row->id, $lease)->update($changes + [
                 'lease_until' => null,
                 'lease_token' => null,
-                'queued_until' => null,
                 'updated_at' => now(),
                 'error_code' => null,
                 'attempts' => 0,
@@ -68,17 +71,25 @@ final class ProcessVkVideo
                 'code' => $changes['error_code'],
             ]);
         } elseif (isset($changes['confirmed_at'])) {
-            Log::channel('job')->info('Видеозапись ВКонтакте подтверждена', ['upload_id' => $row->id, 'video_id' => $row->video_id]);
+            Log::channel('job')->info('VK: Видеозапись ВКонтакте подтверждена', ['upload_id' => $row->id, 'video_id' => $row->video_id]);
         }
     }
 
     private function claim(int $id, string $lease): ?stdClass
     {
         return DB::transaction(function () use ($id, $lease): ?stdClass {
-            $row = DB::table('vk_video_uploads')->where('id', $id)->where('next_at', '<=', now())
+            $row = DB::table('vk_video_uploads')->where('id', $id)
+                ->where(fn (Builder $due) => $due->where(fn (Builder $scheduled) => $scheduled
+                    ->where('phase', '!=', 'review')->where('next_at', '<=', now()))
+                    ->orWhere(fn (Builder $recover) => $recover->where('phase', 'review')
+                        ->where('error_code', 'reserved_file_missing')->whereNull('confirm_until')
+                        ->whereNull('received_at')->whereNull('confirmed_at')->whereNull('deleted_at')))
                 ->where(fn (Builder $query) => $query->whereNull('lease_until')->orWhere('lease_until', '<=', now()))
                 ->lockForUpdate()->first();
-            if ($row === null || (! config('vk-video.enabled') && $row->phase !== 'cleanup')) {
+            if ($row === null) {
+                return null;
+            }
+            if ($row->phase !== 'cleanup' && ! $this->settings->get()['upload_enabled']) {
                 return null;
             }
 
@@ -86,7 +97,10 @@ final class ProcessVkVideo
                 'lease_token' => $lease,
                 'lease_until' => now()->addSeconds(self::LEASE_SECONDS),
             ];
-            if ($row->phase === 'download' && $row->file_key === null) {
+            if ($row->phase === 'review') {
+                $state += $this->freshDownload();
+            }
+            if (($state['phase'] ?? $row->phase) === 'download' && $row->file_key === null) {
                 $state['file_key'] = bin2hex(random_bytes(16));
             }
             DB::table('vk_video_uploads')->where('id', $id)->update($state);
@@ -113,11 +127,6 @@ final class ProcessVkVideo
             );
         }
 
-        if ($row->phase === 'download' && $row->wait_until > now()->toDateTimeString()
-            && $this->ordinaryTasksPending($offer)) {
-            return $this->schedule('download', 60, ['attempts' => $row->attempts]);
-        }
-
         return match ($row->phase) {
             'download' => $this->download($row, $lease),
             'ready' => $this->reserve($row, $lease, $token),
@@ -133,10 +142,12 @@ final class ProcessVkVideo
             ->where('source.upload_id', $row->id)->where('task.type', PublicationTaskType::VK_POST->value)
             ->where('task.status', '!=', 'cancelled')->distinct()->orderByDesc('source.offer_id')->pluck('source.offer_id');
 
+        $deleteOnArchive = $this->settings->get()['delete_on_archive'];
         foreach ($ids as $id) {
             $offer = Offer::with('agent.vkUser')->find($id);
             if ($offer !== null && ! $offer->is_draft && ! $offer->skip_reason
-                && (int) $offer->agent_id === (int) $row->agent_id && ! OfferSnapshots::superseded($offer)) {
+                && (int) $offer->agent_id === (int) $row->agent_id && ! OfferSnapshots::superseded($offer)
+                && (! $deleteOnArchive || ! OfferSnapshots::archivedSince($offer))) {
                 return $offer;
             }
         }
@@ -160,22 +171,12 @@ final class ProcessVkVideo
     private function checkBeforeSend(stdClass $row, string $token): void
     {
         $this->transport->checkAccess($token, (int) $row->owner_id);
-        if (! config('vk-video.enabled') || $this->tokenFor($this->eligibleOffer($row), (int) $row->owner_id) !== $token) {
+        if (! $this->settings->get()['upload_enabled']) {
+            throw new VideoOperationFailed('upload_paused');
+        }
+        if ($this->tokenFor($this->eligibleOffer($row), (int) $row->owner_id) !== $token) {
             throw new VideoOperationFailed('assignment_or_access_changed');
         }
-    }
-
-    private function ordinaryTasksPending(Offer $offer): bool
-    {
-        return DB::table('publication_tasks as task')
-            ->join('publications as publication', 'publication.id', '=', 'task.publication_id')
-            ->leftJoin('publication_tasks as parent', 'parent.id', '=', 'task.dependent_task_id')
-            ->where('publication.offer_id', $offer->id)
-            ->whereNotIn('task.type', [PublicationTaskType::VK_LOOP_STORY->value, PublicationTaskType::VK_END_LOOP_STORY->value])
-            ->where(fn (Builder $query) => $query->whereIn('task.status', ['pending', 'queued', 'processing'])
-                ->orWhere(fn (Builder $waiting) => $waiting->where('task.status', 'waiting')->where('parent.status', 'success')))
-            ->where(fn (Builder $query) => $query->whereNull('parent.id')->orWhere('parent.status', 'success'))
-            ->exists();
     }
 
     private function download(stdClass $row, string $lease): array
@@ -225,7 +226,7 @@ final class ProcessVkVideo
     private function reserve(stdClass $row, string $lease, string $token): array
     {
         if (! is_file($this->path($row))) {
-            throw new VideoOperationFailed('ready_file_missing');
+            return $this->freshDownload();
         }
         $this->checkBeforeSend($row, $token);
         $this->begin($row, $lease, 'reserving');
@@ -245,6 +246,9 @@ final class ProcessVkVideo
     private function transfer(stdClass $row, string $lease, string $token): array
     {
         $path = $this->path($row);
+        if (! is_file($path) && $row->confirm_until === null && $row->received_at === null) {
+            return $this->freshDownload();
+        }
         if (! is_file($path) || filesize($path) !== (int) $row->file_bytes) {
             return $this->stop('review', 'reserved_file_missing');
         }
@@ -252,15 +256,6 @@ final class ProcessVkVideo
         $this->checkBeforeSend($row, $token);
         $encryptedUrl = $row->upload_url;
         $url = Crypt::decryptString($encryptedUrl);
-        try {
-            $this->transport->checkUploadAddress($url);
-        } catch (VideoOperationFailed $error) {
-            if ($error->reason !== 'host_forbidden') {
-                throw $error;
-            }
-
-            return array_replace($this->stop('review', 'upload_host_not_trusted'), ['upload_url' => $row->upload_url]);
-        }
         $deadline = now()->addHours(2)->toDateTimeString();
         $this->begin($row, $lease, 'transferring', ['confirm_until' => $deadline, 'upload_url' => null]);
         try {
@@ -296,10 +291,13 @@ final class ProcessVkVideo
     private function confirm(stdClass $row, string $token): array
     {
         $video = $this->transport->lookup($token, (int) $row->owner_id, (int) $row->video_id);
+        $hasPlayback = ! empty($video['player'])
+            || (($video['type'] ?? null) === 'short_video' && ! empty($video['short_video_info']));
         if ((int) ($video['owner_id'] ?? 0) === (int) $row->owner_id
             && (int) ($video['id'] ?? 0) === (int) $row->video_id && empty($video['processing'])
-            && empty($video['converting']) && (int) ($video['duration'] ?? 0) > 0 && ! empty($video['player'])) {
-            if (isset($video['privacy_view']) && ! in_array($video['privacy_view'], ['only_me', ['only_me']], true)) {
+            && empty($video['converting']) && (int) ($video['duration'] ?? 0) > 0 && $hasPlayback) {
+            $privacy = $video['privacy_view'] ?? null;
+            if ($privacy !== null && ! in_array($privacy['category'] ?? $privacy, ['all', ['all']], true)) {
                 return $this->stop('review', 'privacy_unconfirmed');
             }
 
@@ -311,7 +309,8 @@ final class ProcessVkVideo
 
     private function cleanup(stdClass $row): array
     {
-        if ($row->confirmed_at === null || DB::table('vk_video_recipients')->where('upload_id', $row->id)->whereNull('confirmed_at')->exists()) {
+        if ($row->deleted_at === null && ($row->confirmed_at === null
+            || DB::table('vk_video_recipients')->where('upload_id', $row->id)->whereNull('confirmed_at')->exists())) {
             return $this->schedule('cleanup', 300);
         }
 
@@ -320,11 +319,15 @@ final class ProcessVkVideo
             return $this->schedule('cleanup', 300, ['error_code' => 'file_delete_failed']);
         }
 
-        return $this->stop('complete') + ['file_key' => null];
+        return $this->stop($row->deleted_at === null ? 'complete' : 'deleted') + ['file_key' => null];
     }
 
     private function failure(stdClass $row, Throwable $error): array
     {
+        if ($error instanceof VideoOperationFailed && $error->reason === 'upload_paused') {
+            return $this->schedule($row->phase, 0, ['attempts' => $row->attempts]);
+        }
+
         $code = $error instanceof VKApiException ? (int) $error->getErrorCode() : null;
         $reason = match ($code) {
             5, 7, 15, 27, 28 => 'vk_access_denied',
@@ -395,6 +398,16 @@ final class ProcessVkVideo
     private function schedule(string $phase, int $seconds, array $changes = []): array
     {
         return $changes + ['phase' => $phase, 'next_at' => now()->addSeconds($seconds)];
+    }
+
+    private function freshDownload(): array
+    {
+        return $this->schedule('download', 0, [
+            'video_id' => null,
+            'upload_url' => null,
+            'file_bytes' => null,
+            'confirm_until' => null,
+        ]);
     }
 
     private function stop(string $phase, ?string $reason = null): array

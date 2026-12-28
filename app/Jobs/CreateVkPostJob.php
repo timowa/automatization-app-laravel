@@ -121,7 +121,7 @@ class CreateVkPostJob implements ShouldQueue
 
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null, 'external_id' => $post->id]);
 
-            Log::channel('job')->info('Пост по офферу опубликован', [
+            Log::channel('job')->info('VK: Пост по офферу опубликован', [
                 'offer' => $offer->code,
                 'post_id' => $post->id,
             ]);
@@ -130,7 +130,7 @@ class CreateVkPostJob implements ShouldQueue
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());
-            Log::channel('job')->warning('Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
             Log::channel($task->type->logChannel())->warning($e->getMessage(), ['exception' => $e, 'task_id' => $this->taskId]);
         } catch (VKApiException $e) {
             if ($this->deferOnFlood($task, $e)) {
@@ -146,7 +146,7 @@ class CreateVkPostJob implements ShouldQueue
                 'description' => $e->getDescription(),
                 'vk_error' => $e->getError(),
             ]);
-            Log::channel('job')->warning('Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
         } catch (\Throwable $e) {
             if ($this->deferOnFlood($task, $e)) {
                 return;
@@ -157,7 +157,7 @@ class CreateVkPostJob implements ShouldQueue
                 'task_id' => $this->taskId,
                 'exception' => $e,
             ]);
-            Log::channel('job')->warning('Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
+            Log::channel('job')->warning('VK: Ошибка создания поста по офферу', ['task_id' => $this->taskId]);
         }
     }
 }

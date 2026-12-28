@@ -88,6 +88,7 @@ it('recognizes video-only offers after an empty draft', function (array $media):
     expect($offer->is_draft)->toBeFalse()->and($offer->publication->scenario)->toBe(ScenarioType::SALE)
         ->and($offer->publication->tasks()->orderBy('id')->get()->pluck('type')->all())->toBe([
             PublicationTaskType::VK_POST, PublicationTaskType::VK_REPOST, PublicationTaskType::VK_COMMENT,
+            PublicationTaskType::VK_CHECK_VIDEOS,
         ])
         ->and($offer->payload['videos'])->toBe(['https://example.test/clip.mp4']);
     Queue::assertPushed(CreateVkPostJob::class, 1);

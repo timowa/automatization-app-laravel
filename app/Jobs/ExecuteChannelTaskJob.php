@@ -10,11 +10,12 @@ use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Scenarios\TaskDispatcher;
-use App\Services\Ok\UnconfirmedOkPublication;
 use App\Services\Ok\OkPublicationAccess;
+use App\Services\Ok\UnconfirmedOkPublication;
 use App\Services\Posting\ChannelRegistry;
 use App\Services\Posting\PostingTaskGate;
 use App\Services\Posting\Recovery\RecoveryMedia;
+use App\Services\PublicationTaskErrorPresenter;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,8 @@ class ExecuteChannelTaskJob implements ShouldQueue
         }
         $publication = $task->publication;
         $offer = $publication->offer;
+        $channel = strtoupper($publication->channel);
+        $unavailable = null;
         try {
             if (isset($task->result['recovery'])) {
                 RecoveryMedia::verified($offer, $task);
@@ -68,7 +71,8 @@ class ExecuteChannelTaskJob implements ShouldQueue
             $handler = $channels->handler($publication->channel);
             $reason = $channels->unavailableReason($publication->channel, $offer->agent);
             if ($reason !== null || ! $handler?->supports($task->operation)) {
-                throw new RuntimeException($reason ?? 'Действие больше недоступно');
+                $unavailable = $reason ?? 'Это действие больше недоступно для выбранной площадки.';
+                throw new RuntimeException($unavailable);
             }
             $result = $handler->send($offer, $task->operation, $task->destination,
                 $task->parentTask ? [$task->parentTask->action_key => $task->parentTask->external_id] : [],
@@ -81,17 +85,20 @@ class ExecuteChannelTaskJob implements ShouldQueue
             }
             $task->update(['status' => PublicationTaskStatus::SUCCESS, 'external_id' => $result, 'error' => null]);
         } catch (Throwable $e) {
-            $reason = $e instanceof UnconfirmedOkPublication
-                ? 'Одноклассники не подтвердили отправку. Проверьте личную страницу агента.'
-                : 'Не удалось отправить публикацию';
-            if ($publication->channel === 'ok' && $e instanceof ApiException) {
-                $reason = (new OkPublicationAccess)->record($task, $e) ?? $reason;
-            }
+            $reason = $unavailable ?? $this->failureMessage($task, $e);
             if ($e instanceof UnconfirmedOkPublication) {
                 $task->result = [...($task->result ?? []), 'unconfirmed' => true];
             }
             $task->update(['status' => PublicationTaskStatus::FAILED, 'error' => $reason]);
-            Log::channel('job')->warning('Ошибка отправки публикации', ['task_id' => $task->id]);
+            $message = match ($task->operation) {
+                'post' => 'Ошибка публикации поста',
+                'reshare' => 'Ошибка репоста',
+                'moment' => 'Ошибка публикации Момента',
+                'product' => 'Ошибка создания или обновления товара',
+                'close' => 'Ошибка закрытия товара',
+                default => $task->type->label().' — ошибка',
+            };
+            Log::channel('job')->warning($channel.': '.$message, ['task_id' => $task->id]);
             $error = $e instanceof UnconfirmedOkPublication && $e->getPrevious() instanceof SdkException ? $e->getPrevious() : $e;
             $context = [
                 'task_id' => $task->id, 'publication_id' => $publication->id,
@@ -111,11 +118,53 @@ class ExecuteChannelTaskJob implements ShouldQueue
                 $context += ['ok_error_code' => $error->okCode, 'ok_error_message' => $error->apiMessage, 'ok_error_field' => $error->errorField];
             }
             Log::channel($task->type->logChannel())->error('Ошибка отправки публикации', $context);
+            $dispatcher->dispatch($publication->id);
 
             return;
         }
-        Log::channel('job')->info('Задача публикации выполнена', ['task_id' => $task->id, 'external_id' => $result]);
+        $message = match ($task->operation) {
+            'post' => 'Пост опубликован',
+            'reshare' => 'Репост выполнен',
+            'moment' => 'Момент опубликован',
+            'product' => 'Товар создан или обновлён',
+            'close' => 'Товар закрыт',
+            default => $task->type->label().' — выполнено',
+        };
+        Log::channel('job')->info($channel.': '.$message, ['task_id' => $task->id, 'external_id' => $result]);
         $dependencies->release($task->id);
         $dispatcher->dispatch($publication->id);
+    }
+
+    private function failureMessage(PublicationTask $task, Throwable $error): string
+    {
+        if ($error instanceof UnconfirmedOkPublication) {
+            return $task->destination === 'profile'
+                ? 'Одноклассники не подтвердили отправку. Проверьте личную страницу агента.'
+                : 'Одноклассники не подтвердили отправку. Проверьте группу, в которую отправлялась публикация.';
+        }
+
+        if ($task->publication->channel === 'ok' && $error instanceof ApiException) {
+            if ($task->type === PublicationTaskType::OK_REPOST
+                && str_contains($error->apiMessage ?? '', PublicationTaskErrorPresenter::OK_GROUP_RESHARE_ERROR)) {
+                return PublicationTaskErrorPresenter::OK_GROUP_RESHARE_DENIED;
+            }
+
+            if ($task->type === PublicationTaskType::OK_PRODUCT
+                && str_contains($error->apiMessage ?? '', PublicationTaskErrorPresenter::OK_GROUP_PRODUCT_ERROR)) {
+                return PublicationTaskErrorPresenter::OK_GROUP_PRODUCT_DENIED;
+            }
+
+            return (new OkPublicationAccess)->record($task, $error)
+                ?? match (true) {
+                    $error->okCode === 8 => PublicationTaskErrorPresenter::OK_RATE_LIMIT,
+                    default => 'Одноклассники отклонили действие. Если ошибка повторится, обратитесь к администратору.',
+                };
+        }
+
+        return match (true) {
+            $task->publication->channel === 'ok' && $error instanceof HttpException => 'Не удалось связаться с Одноклассниками. Повторите попытку позже.',
+            $task->publication->channel === 'ok' && $error instanceof UnexpectedResponseException => 'Одноклассники вернули ответ, по которому нельзя определить результат. Проверьте публикацию.',
+            default => 'Не удалось отправить публикацию',
+        };
     }
 }

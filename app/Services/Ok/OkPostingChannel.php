@@ -86,7 +86,7 @@ final class OkPostingChannel implements ChannelHandler
                 $actions[] = ['id' => "reshare-$group", 'operation' => 'reshare', 'destination' => $group, 'depends_on' => [self::POST]];
             }
             if ($active && $priced) {
-                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group];
+                $actions[] = ['id' => "product-$group", 'operation' => 'product', 'destination' => $group, 'depends_on' => ["reshare-$group"]];
             } elseif (! $active && $this->productId($offer, $group) !== null) {
                 $actions[] = ['id' => "close-$group", 'operation' => 'close', 'destination' => $group];
             }

@@ -36,7 +36,7 @@ class SyncFriendRequestsCommand extends Command
         foreach ($agentIds as $agentId) {
             $vkUser = VkUser::query()->where('agent_id', $agentId)->first();
             if ($vkUser === null || $vkUser->getToken() === '' || ! $vkUser->is_token_available) {
-                Log::channel('job')->warning('Проверка заявок в друзья пропущена: токен недоступен', [
+                Log::channel('job')->warning('VK: Проверка заявок в друзья пропущена: токен недоступен', [
                     'agent_id' => $agentId,
                 ]);
 
@@ -48,7 +48,7 @@ class SyncFriendRequestsCommand extends Command
             $dispatched++;
         }
 
-        Log::channel('job')->info('Задачи проверки заявок в друзья поставлены в очередь', [
+        Log::channel('job')->info('VK: Задачи проверки заявок в друзья поставлены в очередь', [
             'dispatched' => $dispatched,
         ]);
         $this->info("Поставлено задач: {$dispatched}");

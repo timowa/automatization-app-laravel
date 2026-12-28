@@ -20,9 +20,9 @@ final class PostingTaskGate
 
     public function __construct(private ChannelRegistry $channels) {}
 
-    public function reason(PublicationTask $task): ?string
+    public function reason(PublicationTask $task, bool $includeVideoOrder = true): ?string
     {
-        if ($task->type === PublicationTaskType::VK_END_LOOP_STORY) {
+        if (in_array($task->type, [PublicationTaskType::VK_END_LOOP_STORY, PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO], true)) {
             return null;
         }
 
@@ -40,7 +40,7 @@ final class PostingTaskGate
         if ($offer && ($offer->is_draft || OfferSnapshots::superseded($offer))) {
             return self::OUTDATED;
         }
-        if ($reason = (new PublicationTaskDependencyResolver)->blocker($task)) {
+        if ($reason = (new PublicationTaskDependencyResolver)->blocker($task, includeVideoOrder: $includeVideoOrder)) {
             return $reason;
         }
         if ($channel === 'ok') {
@@ -76,7 +76,7 @@ final class PostingTaskGate
                 Log::channel($task->type->logChannel())->warning($reason, ['task_id' => $task->id]);
             }
         }
-        Log::channel('job')->warning('Отправка задачи остановлена', ['task_id' => $task->id]);
+        Log::channel('job')->warning(strtoupper($task->publication->channel).': '.$task->type->label().' — выполнение остановлено', ['task_id' => $task->id]);
 
         return false;
     }

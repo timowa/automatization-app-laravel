@@ -75,7 +75,7 @@ class AgentOkController extends Controller
                 return $this->connectionError($agentId, 'Подключение к Одноклассникам отменено.');
             }
 
-            Log::channel('job')->warning('Не удалось подключить Одноклассники', ['agent_id' => $agentId]);
+            Log::channel('job')->warning('OK: Не удалось подключить Одноклассники', ['agent_id' => $agentId]);
             Log::channel('ok-auth')->warning('Не удалось подключить Одноклассники', [
                 'agent_id' => $agentId,
                 'exception' => $exception::class,

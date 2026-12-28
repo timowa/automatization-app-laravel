@@ -149,7 +149,7 @@ class OffersAdminTest extends TestCase
         $failed = $resolver->resolve($failedOffer->fresh(['publication.tasks']));
         $this->assertSame(OfferHealthStatusResolver::STATUS_WARNING, $failed['status']);
         $this->assertTrue($failed['can_retry']);
-        $this->assertStringContainsString('Репост не выполнен: flood control', $failed['tooltip']);
+        $this->assertStringContainsString('Репост не выполнен: ВКонтакте ограничил частоту отправки. Повторите попытку позже.', $failed['tooltip']);
     }
 
     public function test_retry_queues_failed_tasks(): void
@@ -207,7 +207,7 @@ class OffersAdminTest extends TestCase
             'status' => OfferHealthStatusResolver::STATUS_WARNING,
             'can_retry' => true,
         ]);
-        $this->assertStringContainsString('flood control', (string) $response->json('tooltip'));
+        $this->assertStringContainsString('ВКонтакте ограничил частоту отправки. Повторите попытку позже.', (string) $response->json('tooltip'));
     }
 
     public function test_tasks_endpoint_returns_labels_and_ui_date(): void
@@ -239,7 +239,7 @@ class OffersAdminTest extends TestCase
         $response->assertJsonPath('tasks.0.channel', 'vk');
         $response->assertJsonPath('tasks.0.title', 'Публикация истории');
         $response->assertJsonPath('tasks.0.tooltip', 'Успешно');
-        $response->assertJsonPath('tasks.1.tooltip', 'flood control');
+        $response->assertJsonPath('tasks.1.tooltip', 'ВКонтакте ограничил частоту отправки. Повторите попытку позже.');
         $response->assertJsonPath('tasks.2.channel', 'ok')
             ->assertJsonPath('tasks.2.status', 'failed')
             ->assertJsonPath('tasks.2.error', 'Не удалось отправить публикацию');

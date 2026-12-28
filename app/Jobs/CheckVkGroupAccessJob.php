@@ -42,7 +42,7 @@ final class CheckVkGroupAccessJob implements ShouldQueue
             $groups = $api->groupAvailability((int) $user->vk_user_id, $groupIds);
             $result = ['status' => 'done', 'groups' => $groups];
         } catch (Throwable $e) {
-            Log::channel('job')->warning('Ошибка проверки доступности групп', ['agent_id' => $this->agentId, 'check_id' => $this->checkId]);
+            Log::channel('job')->warning('VK: Ошибка проверки доступности групп', ['agent_id' => $this->agentId, 'check_id' => $this->checkId]);
             Log::channel('vk-api')->error('Ошибка проверки доступности групп', $context + [
                 'error_type' => $e::class,
                 'exception' => $e,
