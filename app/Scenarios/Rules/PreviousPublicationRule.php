@@ -3,19 +3,19 @@
 namespace App\Scenarios\Rules;
 
 use App\DTO\OfferChanged;
-use App\Models\Publication;
+use App\DTO\ScenarioHistory;
+use App\Enums\ScenarioType;
 use App\Scenarios\ScenarioRule;
 
 class PreviousPublicationRule extends ScenarioRule
 {
-    public function passes(OfferChanged $offerChanged): bool
+    public function passes(OfferChanged $offerChanged, ScenarioHistory $history): bool
     {
-        if ($offerChanged->previous === null) {
-            return false;
-        }
+        return $offerChanged->previous !== null && $history->contains($this->requiredScenario());
+    }
 
-        return Publication::where('channel', 'vk')->whereNotNull('scenario')->whereHas('offer', function ($query) use ($offerChanged): void {
-            $query->where('code', $offerChanged->current->code);
-        })->exists();
+    protected function requiredScenario(): ?ScenarioType
+    {
+        return null;
     }
 }

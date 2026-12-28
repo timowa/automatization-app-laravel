@@ -7,8 +7,7 @@ namespace Tests\Feature;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
-use App\Helpers\PublicationTaskDependencyResolver;
-use App\Helpers\ScenarioVkPostTemplateResolver;
+use App\Services\Posting\PostText;
 use App\Jobs\CreateVkPostJob;
 use App\Models\Offer;
 use App\Models\Publication;
@@ -48,8 +47,7 @@ class TaskRepeatCommandTest extends TestCase
 
         $this->artisan('publication:task-repeat', ['taskId' => $task->id])
             ->assertSuccessful()
-            ->expectsOutput("Повторяем task #{$task->id}")
-            ->expectsOutput("Task #{$task->id} поставлен в очередь");
+            ->expectsOutput("Задача №{$task->id} поставлена в очередь");
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::QUEUED, $task->status);
@@ -90,8 +88,7 @@ class TaskRepeatCommandTest extends TestCase
         $job = new CreateVkPostJob($task->id);
         $job->handle(
             $this->vkApi,
-            new ScenarioVkPostTemplateResolver,
-            new PublicationTaskDependencyResolver,
+            app(PostText::class),
             new TaskDispatcher(new JobResolver),
         );
 

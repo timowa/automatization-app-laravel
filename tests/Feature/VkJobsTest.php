@@ -8,8 +8,7 @@ use App\Enums\City;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Helpers\JobResolver;
-use App\Helpers\PublicationTaskDependencyResolver;
-use App\Helpers\ScenarioVkPostTemplateResolver;
+use App\Services\Posting\PostText;
 use App\Helpers\VkApiErrorInspector;
 use App\Jobs\ArchiveVkProductJob;
 use App\Jobs\CreateVkCommentJob;
@@ -61,7 +60,6 @@ class VkJobsTest extends TestCase
     private function jobDependencies(): array
     {
         return [
-            new PublicationTaskDependencyResolver,
             new TaskDispatcher(new JobResolver),
         ];
     }
@@ -74,8 +72,7 @@ class VkJobsTest extends TestCase
     private function postJobDependencies(): array
     {
         return [
-            new ScenarioVkPostTemplateResolver,
-            new PublicationTaskDependencyResolver,
+            app(PostText::class),
             new TaskDispatcher(new JobResolver),
         ];
     }

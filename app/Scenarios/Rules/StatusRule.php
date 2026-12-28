@@ -3,6 +3,7 @@
 namespace App\Scenarios\Rules;
 
 use App\DTO\OfferChanged;
+use App\DTO\ScenarioHistory;
 use App\Enums\OfferStatus;
 use App\Scenarios\ScenarioRule;
 
@@ -15,7 +16,7 @@ abstract class StatusRule extends ScenarioRule
         $this->expectedStatus = $expectedStatus;
     }
 
-    public function passes(OfferChanged $offerChanged): bool
+    public function passes(OfferChanged $offerChanged, ScenarioHistory $history): bool
     {
         return $offerChanged->current->status() === $this->expectedStatus;
     }

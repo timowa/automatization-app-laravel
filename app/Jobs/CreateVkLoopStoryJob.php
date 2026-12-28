@@ -7,7 +7,6 @@ namespace App\Jobs;
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\PublicationTask;
 use App\Models\VkLoopStory;
@@ -44,7 +43,6 @@ class CreateVkLoopStoryJob implements ShouldQueue
 
     public function handle(
         VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher,
     ): void {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -153,7 +151,6 @@ class CreateVkLoopStoryJob implements ShouldQueue
 
         if ($published) {
             try {
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
             } catch (\Throwable $e) {
                 Log::channel($task->type->logChannel())->error('Не удалось продолжить цепочку задач', [

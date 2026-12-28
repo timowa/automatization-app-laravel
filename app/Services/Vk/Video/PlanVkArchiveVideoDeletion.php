@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Vk\Video;
 
+use App\DTO\PublicationAction;
 use App\Enums\OfferStatus;
 use App\Enums\PublicationTaskType;
 use App\Models\Offer;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 final class PlanVkArchiveVideoDeletion
 {
+    /** @return list<PublicationAction> */
     public function actions(Offer $offer): array
     {
         if ($offer->status() !== OfferStatus::ARCHIVE) {
@@ -27,12 +29,12 @@ final class PlanVkArchiveVideoDeletion
             ->where(fn (Builder $query) => $query->whereNotNull('upload.video_id')
                 ->orWhereNotNull('upload.next_at')->orWhereIn('upload.phase', ['reserving', 'review']))
             ->orderBy('upload.id')->get(['upload.id', 'upload.owner_id', 'upload.video_id'])
-            ->map(static fn (object $upload): array => [
-                'id' => PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO->value.':'.$upload->id,
-                'type' => PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO,
-                'destination' => $upload->video_id === null
+            ->map(static fn (object $upload): PublicationAction => new PublicationAction(
+                PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO->value.':'.$upload->id,
+                PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO,
+                destination: $upload->video_id === null
                     ? 'Ролик №'.$upload->id
                     : "video{$upload->owner_id}_{$upload->video_id}",
-            ])->all();
+            ))->all();
     }
 }

@@ -8,7 +8,7 @@
 
 Все Jobs реализуют `ShouldQueue`, используют трейты `Dispatchable`, `InteractsWithQueue`, `Queueable`, `SerializesModels`. `$tries = 1` — без авто-повторов.
 
-Конструктор принимает `int $taskId` (ID `PublicationTask`), а также внедрённые зависимости: `PublicationTaskDependencyResolver`, `TaskDispatcher`.
+Конструктор принимает номер задачи. Метод `handle` получает необходимые сервисы, в том числе `TaskDispatcher` для продолжения публикации.
 
 Общий паттерн `handle()`:
 1. `PublicationTask::findOrFail($taskId)`.
@@ -20,8 +20,7 @@
 7. При успехе:
    - `task->update(['status' => SUCCESS, 'external_id' => ...])`.
    - Лог info (канал `job`) — без деталей ошибки.
-   - `taskDependencyResolver->release($taskId)` — освобождение зависимых задач.
-   - `taskDispatcher->dispatch($publicationId)` — диспатч новых PENDING задач.
+   - `taskDispatcher->dispatch($publicationId)` проверяет зависимости и ставит готовые задачи в очередь.
 8. При ошибке:
    - `task->update(['status' => FAILED, 'error' => ...])`.
    - Лог warning (канал `job`) — без текста ошибки.

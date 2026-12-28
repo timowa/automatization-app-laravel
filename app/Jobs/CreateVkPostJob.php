@@ -6,29 +6,26 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Enums\PublicationTaskType;
-use Illuminate\Support\Facades\DB;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
-use App\Helpers\ScenarioVkPostTemplateResolver;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Agent;
 use App\Models\OfferImage;
-use App\Services\Media\PostPhotoSelector;
 use App\Models\PublicationTask;
 use App\Models\VkUser;
 use App\Models\VkWallPost;
 use App\Scenarios\TaskDispatcher;
+use App\Services\Media\PostPhotoSelector;
 use App\Services\Posting\PostingTaskGate;
+use App\Services\Posting\PostText;
 use App\Services\Vk\VkApiService;
 use App\Services\Vk\VkCreationAttempt;
-use App\Services\Vk\WallPost\VkPostContextFactory;
-use App\Services\Vk\WallPost\VkPostGenerator;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use VK\Exceptions\VKApiException;
 
@@ -65,8 +62,7 @@ class CreateVkPostJob implements ShouldQueue
     }
 
     public function handle(VkApiService $vkApi,
-        ScenarioVkPostTemplateResolver $templateResolver,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
+        PostText $text,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -84,7 +80,6 @@ class CreateVkPostJob implements ShouldQueue
             $existingPost = VkWallPost::query()->where('task_id', $task->id)->first();
             if ($existingPost !== null) {
                 $task->update(['status' => PublicationTaskStatus::SUCCESS, 'error' => null, 'external_id' => $existingPost->id]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -111,9 +106,7 @@ class CreateVkPostJob implements ShouldQueue
 
             $vkApi->setToken($vkUser->getToken());
 
-            $context = (new VkPostContextFactory)->getContext($offer->id);
-            $template = $templateResolver->resolve($task->publication->scenario);
-            $message = (new VkPostGenerator)->generate($context, $template);
+            $message = $text->forOffer($offer, $task->publication->scenario);
 
             $images = $offer->images()->orderBy('id')->get();
             $ownerId = (int) $vkUser->vk_user_id;
@@ -150,7 +143,6 @@ class CreateVkPostJob implements ShouldQueue
                 'post_id' => $post->id,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());

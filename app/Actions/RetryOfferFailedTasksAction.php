@@ -5,25 +5,20 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\Enums\PublicationTaskStatus;
-use App\Enums\PublicationTaskType;
-use App\Services\Vk\Video\RegisterVkVideoSources;
-use App\Helpers\JobResolver;
 use App\Models\Offer;
 use App\Models\Publication;
 use App\Models\PublicationTask;
 use App\Scenarios\TaskDispatcher;
 use App\Services\OfferHealthStatusResolver;
-use App\Services\Posting\PostingTaskGate;
-use Illuminate\Support\Facades\Bus;
+use DomainException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 final class RetryOfferFailedTasksAction
 {
     public function __construct(
-        private readonly JobResolver $jobResolver,
+        private readonly RetryPublicationTask $retry,
         private readonly OfferHealthStatusResolver $healthStatusResolver,
-        private readonly PostingTaskGate $gate,
         private readonly TaskDispatcher $dispatcher,
     ) {}
 
@@ -59,35 +54,19 @@ final class RetryOfferFailedTasksAction
         $reason = null;
         $videoPublications = [];
         foreach ($failedTasks as $task) {
-            $retried += DB::transaction(function () use ($task, &$reason, &$videoPublications): int {
-                $locked = PublicationTask::lockForUpdate()->findOrFail($task->id);
-                if ($locked->status !== PublicationTaskStatus::FAILED) {
-                    return 0;
+            try {
+                $scheduled = $this->retry->execute($task->id, batch: true);
+            } catch (DomainException $error) {
+                $reason = $error->getMessage();
+
+                continue;
+            }
+            if ($scheduled !== null) {
+                $retried++;
+                if ($scheduled->type->uploadsVideo()) {
+                    $videoPublications[$scheduled->publication_id] = $scheduled->publication_id;
                 }
-
-                $blocked = $this->gate->reason($locked, includeVideoOrder: false);
-                if ($blocked !== null) {
-                    $reason = $blocked;
-
-                    return 0;
-                }
-
-                if ($locked->type->uploadsVideo()) {
-                    if ($locked->type === PublicationTaskType::VK_UPLOAD_VIDEO) {
-                        app(RegisterVkVideoSources::class)->resumeFailed((int) $locked->result['upload_id']);
-                    }
-                    $locked->update(['status' => PublicationTaskStatus::WAITING, 'error' => null]);
-                    $videoPublications[$locked->publication_id] = $locked->publication_id;
-
-                    return 1;
-                }
-
-                $locked->update(['status' => PublicationTaskStatus::QUEUED, 'error' => null]);
-                $job = $this->jobResolver->resolve($locked->type);
-                Bus::dispatch((new $job($locked->id))->beforeCommit());
-
-                return 1;
-            });
+            }
         }
         foreach ($videoPublications as $publicationId) {
             $this->dispatcher->dispatch($publicationId);

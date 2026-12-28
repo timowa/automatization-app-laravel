@@ -6,7 +6,6 @@ namespace App\Jobs;
 
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
 use App\Models\Agent;
@@ -62,7 +61,6 @@ class UploadVkImagesJob implements ShouldQueue
 
     public function handle(
         VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher,
     ): void {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -197,7 +195,6 @@ class UploadVkImagesJob implements ShouldQueue
                 'count' => $pendingImages->count(),
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (\Throwable $error) {
             if ($this->deferOnFlood($task, $error)) {

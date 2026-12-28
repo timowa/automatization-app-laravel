@@ -7,7 +7,6 @@ namespace App\Jobs;
 use App\Enums\PostingChannel;
 use App\Enums\PublicationTaskStatus;
 use App\Exceptions\NotFoundException;
-use App\Helpers\PublicationTaskDependencyResolver;
 use App\Helpers\VkApiErrorInspector;
 use App\Jobs\Concerns\DefersVkFloodControlledTask;
 use App\Jobs\Concerns\MarksPublicationTaskFailedOnJobFailure;
@@ -49,7 +48,6 @@ class CreateVkProductJob implements ShouldQueue
     ) {}
 
     public function handle(VkApiService $vkApi,
-        PublicationTaskDependencyResolver $taskDependencyResolver,
         TaskDispatcher $taskDispatcher): void
     {
         $task = PublicationTask::findOrFail($this->taskId);
@@ -95,7 +93,6 @@ class CreateVkProductJob implements ShouldQueue
                 Log::channel('job')->info('VK: Товары не созданы: у оффера не указан город', [
                     'offer' => $offer->code,
                 ]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -111,7 +108,6 @@ class CreateVkProductJob implements ShouldQueue
                     'offer' => $offer->code,
                     'city' => $offerCity->label(),
                 ]);
-                $taskDependencyResolver->release($this->taskId);
                 $taskDispatcher->dispatch($task->publication_id);
 
                 return;
@@ -233,7 +229,6 @@ class CreateVkProductJob implements ShouldQueue
                 'offer' => $offer->code,
             ]);
 
-            $taskDependencyResolver->release($this->taskId);
             $taskDispatcher->dispatch($task->publication_id);
         } catch (NotFoundException $e) {
             $attempt->fail($e->getMessage());
