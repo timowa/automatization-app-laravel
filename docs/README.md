@@ -47,3 +47,9 @@ Job: PROCESSING → SUCCESS → DependencyResolver → PENDING зависимы�
     ↓
 TaskDispatcher → Job::dispatch() (зависимые задачи)
 ```
+
+## Аудит мультиканальной публикации
+
+1. [Новые функции и риски загрузки медиа](audit/01-new-functionality.md)
+2. [Архитектура и общие правила каналов](audit/02-architecture.md)
+3. [Аудит тестов и команды проверки](audit/03-tests.md)

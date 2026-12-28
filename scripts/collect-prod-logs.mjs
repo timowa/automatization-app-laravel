@@ -1,6 +1,6 @@
 import { socialLogChannels } from './social-log-channels.mjs';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -391,21 +391,22 @@ async function selfTest() {
     && command.includes('--known=abcd1234')
     && command.includes('--max-lines=50000');
   let queryOk = false;
-  const fixture = path.join(root, 'storage', 'app', 'prod-log-snapshot-self-test');
-  await rm(fixture, { recursive: true, force: true });
-  await mkdir(fixture, { recursive: true });
-  await writeFile(path.join(fixture, 'job-2026-10-24.log'), [
-    '{"timestamp":"2026-10-24T10:00:00Z","level":"ERROR","message":"failed 15","event_name":"vk.post","log_channel":"job"}',
-    '{"timestamp":"2026-10-24T11:00:00Z","level":"ERROR","message":"failed 16","event_name":"vk.post","log_channel":"job"}',
-    '[2026-10-24 12:00:00] production.ERROR: old line',
-    '{"timestamp":"2026-10-24T12:00:00Z","level":"INFO","message":"posted","event_name":"vk.post","log_channel":"job"}',
-  ].join('\n'));
-  const query = await runArtisan(artisanArgs(fixture, day, {}));
-  queryOk = query.groups?.length === 1
-    && query.groups[0].count === 2
-    && query.skipped_lines === 1
-    && query.matched === 2;
-  await rm(fixture, { recursive: true, force: true });
+  const fixture = await mkdtemp(path.join(root, 'storage', 'app', 'prod-log-snapshot-self-test-'));
+  try {
+    await writeFile(path.join(fixture, 'job-2026-10-24.log'), [
+      '{"timestamp":"2026-10-24T10:00:00Z","level":"ERROR","message":"failed 15","event_name":"vk.post","log_channel":"job"}',
+      '{"timestamp":"2026-10-24T11:00:00Z","level":"ERROR","message":"failed 16","event_name":"vk.post","log_channel":"job"}',
+      '[2026-10-24 12:00:00] production.ERROR: old line',
+      '{"timestamp":"2026-10-24T12:00:00Z","level":"INFO","message":"posted","event_name":"vk.post","log_channel":"job"}',
+    ].join('\n'));
+    const query = await runArtisan(artisanArgs(fixture, day, {}));
+    queryOk = query.groups?.length === 1
+      && query.groups[0].count === 2
+      && query.skipped_lines === 1
+      && query.matched === 2;
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
   if (!datesOk || !linesOk || !commandOk || !queryOk) {
     process.stderr.write('self-test failed\n');
     process.exit(1);

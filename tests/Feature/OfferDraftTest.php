@@ -123,7 +123,11 @@ it('keeps a late video in the duplicate snapshot without making another plan', f
     [$accepted, $duplicate] = Offer::orderBy('id')->get()->all();
     expect($accepted->images->sole()->type)->toBe('Интерьер')
         ->and($duplicate->skip_reason)->toBe(ReceiveOfferWebhookAction::SKIP_REASON_DUPLICATE)
-        ->and($duplicate->payload)->not->toHaveKey('video_sources');
+        ->and($duplicate->payload['photoReelDownloadUrl'])->toBe($video['photoReelDownloadUrl'])
+        ->and($duplicate->payload)->not->toHaveKey('video_sources')
+        ->and($duplicate->publications)->toBeEmpty()
+        ->and($accepted->publication->tasks()->where('type', PublicationTaskType::VK_POST)->count())->toBe(1);
+    Queue::assertPushed(UploadVkImagesJob::class, 1);
     $this->assertDatabaseCount('publications', 1);
 });
 

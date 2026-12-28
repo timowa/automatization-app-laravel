@@ -23,9 +23,16 @@ it('hides only marked duplicates by default and preserves the disabled filter wh
         ->assertSee('class="offer-row align-top" data-offer-id="'.$changed->id.'"', false)
         ->assertDontSee('class="offer-row align-top" data-offer-id="'.$duplicate->id.'"', false);
 
-    $this->get('/offers?code=217-100&hide_duplicates=0')
+    $response = $this->get('/offers?code=217-100&hide_duplicates=0')
         ->assertOk()
         ->assertDontSee('name="hide_duplicates" value="1" checked', false)
         ->assertSee('class="offer-row align-top" data-offer-id="'.$duplicate->id.'"', false)
         ->assertSee('hide_duplicates=0&amp;sort=code', false);
+
+    expect(preg_match('/href="([^"]*sort=id&amp;dir=asc[^"]*)"/', $response->getContent(), $links))->toBe(1);
+    $this->get(html_entity_decode($links[1]))->assertOk()->assertSeeInOrder([
+        'data-offer-id="'.$original->id.'"',
+        'data-offer-id="'.$changed->id.'"',
+        'data-offer-id="'.$duplicate->id.'"',
+    ], false);
 });

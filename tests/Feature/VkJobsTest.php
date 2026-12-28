@@ -326,11 +326,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_success(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -381,11 +376,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_fails_when_save_count_is_zero_without_token(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -417,11 +407,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_succeeds_when_items_present_without_count(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -450,11 +435,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_fails_when_wall_post_deleted(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -615,11 +595,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_loop_story_job_creates_loop_story_record(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $postTask = $this->createPostTask();
         OfferImage::factory()->create([
             'offer_id' => $postTask->publication->offer_id,
@@ -1038,7 +1013,7 @@ class VkJobsTest extends TestCase
         $this->assertCount(0, $uploadCalls);
     }
 
-    public function test_upload_vk_images_job_fails_after_max_retries(): void
+    public function test_upload_vk_images_job_stops_without_retry_on_unexpected_exception(): void
     {
         $task = $this->createUploadImagesTask();
         $offer = $task->publication->offer;
@@ -1058,6 +1033,7 @@ class VkJobsTest extends TestCase
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::FAILED, $task->status);
         $this->assertNotNull($task->error);
+        Queue::assertNotPushed(UploadVkImagesJob::class);
     }
 
     public function test_upload_vk_images_job_continues_after_one_photo_exhausts_its_attempts(): void
@@ -1126,11 +1102,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_retries_empty_vk_error_then_fails(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $storyTask = $this->queuedStoryTask();
         $this->vkApi->setFailNext('VKApiException', '', 1, 5);
 
@@ -1150,11 +1121,6 @@ class VkJobsTest extends TestCase
 
     public function test_create_vk_stories_job_retries_http_405_then_fails(): void
     {
-        if (! is_file(base_path('storage/app/assets/images/vkstory.png'))
-            || ! is_file(base_path('storage/app/assets/fonts/ProximaNova.ttf'))) {
-            $this->markTestSkipped('Нет файлов шаблона истории');
-        }
-
         $storyTask = $this->queuedStoryTask();
         $this->vkApi->setFailNext('RuntimeException', 'Invalid http status: 405', 0, 5);
 

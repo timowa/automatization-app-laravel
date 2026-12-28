@@ -85,6 +85,7 @@ class TaskRepeatCommandTest extends TestCase
             ->withStatus(PublicationTaskStatus::SUCCESS)
             ->create();
 
+        $before = $task->fresh()->getAttributes();
         $job = new CreateVkPostJob($task->id);
         $job->handle(
             $this->vkApi,
@@ -94,5 +95,9 @@ class TaskRepeatCommandTest extends TestCase
 
         $task = $task->fresh();
         $this->assertSame(PublicationTaskStatus::SUCCESS, $task->status);
+        $this->assertSame($before, $task->getAttributes());
+        $this->assertSame([], $this->vkApi->calls);
+        $this->assertDatabaseCount('vk_posts', 0);
+        Queue::assertNothingPushed();
     }
 }

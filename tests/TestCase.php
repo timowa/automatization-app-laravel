@@ -3,11 +3,24 @@
 namespace Tests;
 
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\File;
 use PDO;
 use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+
+        $receipts = sys_get_temp_dir().'/ok-receipts-'.bin2hex(random_bytes(12));
+        config(['services.ok.receipt_path' => $receipts]);
+        $this->beforeApplicationDestroyed(static function () use ($receipts): void {
+            File::deleteDirectory($receipts);
+        });
+    }
+
     public function createApplication()
     {
         $app = parent::createApplication();

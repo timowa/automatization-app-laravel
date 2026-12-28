@@ -148,8 +148,15 @@ it('retries only missing images with a bounded delay and ignores duplicate deliv
     $api = Mockery::mock(FakeVkApiService::class)->makePartial();
     $api->shouldReceive('uploadWallPhoto')->times(4)->andReturn(91, null, null, 92);
     $this->app->instance(VkApiService::class, $api);
-    foreach ([0, 1, 1, 2] as $attempt) {
-        $this->app->call([new App\Jobs\UploadVkImagesJob($this->task->id, $attempt), 'handle']);
+    $this->freezeSecond();
+    $this->app->call([new App\Jobs\UploadVkImagesJob($this->task->id), 'handle']);
+    foreach ([10, 60] as $index => $base) {
+        Queue::assertPushed(App\Jobs\UploadVkImagesJob::class, $index + 1);
+        $retry = Queue::pushed(App\Jobs\UploadVkImagesJob::class)->last();
+        expect($retry->delay->timestamp - now()->timestamp)->toBeBetween($base, $base + 3);
+        $this->travelTo($retry->delay);
+        $this->app->call([$retry, 'handle']);
+        $this->app->call([$retry, 'handle']);
     }
     Queue::assertPushed(App\Jobs\UploadVkImagesJob::class, 2);
     expect($this->task->refresh()->status)->toBe(PublicationTaskStatus::SUCCESS)

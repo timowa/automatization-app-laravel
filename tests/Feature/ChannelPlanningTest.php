@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\DTO\PublicationAction;
 use App\DTO\PublicationPlan;
+use App\Enums\Deal;
 use App\Enums\PublicationTaskType as Task;
 use App\Enums\ScenarioType as Scenario;
 use App\Events\OfferCreatedEvent;
@@ -73,10 +74,10 @@ it('persists the same scenario with channel-specific dependencies and stable key
 ]);
 
 it('ignores future publications and rejected archives when resolving a delayed event', function (): void {
-    $first = Offer::factory()->withAgent($this->agent->id)->create();
+    $first = Offer::factory()->withAgent($this->agent->id)->withDeal(Deal::RENT_OUT->value)->create();
     $snapshots = Offer::factory()->withAgent($this->agent->id)->withCode($first->code)->withStatus(3);
     $snapshots->create(['skip_reason' => 'Некорректный снимок']);
-    $current = $snapshots->create();
+    $current = $snapshots->withDeal($first->deal)->create();
     $future = $snapshots->create();
     Publication::factory()->forOffer($first)->withScenario(Scenario::RENT)->create();
     Publication::factory()->forOffer($future)->withScenario(Scenario::SALE)->create();
@@ -92,3 +93,19 @@ it('rejects invalid action graphs before persistence', function (string $key, ?s
         new PublicationAction($key, Task::OK_MOMENT, $parent),
     ]))->toThrow(InvalidArgumentException::class);
 })->with([['post', null], ['moment', 'missing'], ['moment', 'moment'], ['', 'post']]);
+
+it('uses only the successful OK history while retaining VK plans after a partial failure', function (): void {
+    $previous = Offer::factory()->withAgent($this->agent->id)->create();
+    foreach (['vk', 'ok'] as $channel) {
+        $run = Publication::factory()->forOffer($previous)->create(['channel' => $channel, 'state' => 'tasks']);
+        $run->tasks()->create(['type' => $channel === 'vk' ? Task::VK_POST : Task::OK_POST, 'status' => 'success']);
+        $run->tasks()->create(['type' => $channel === 'vk' ? Task::VK_REPOST : Task::OK_REPOST, 'status' => 'failed']);
+    }
+    $offer = Offer::factory()->withAgent($this->agent->id)->withCode($previous->code)
+        ->withPrice($previous->price - 10_000)->create();
+    OfferImage::factory()->for($offer)->create();
+    app(PlanOfferChannels::class)->execute(new OfferCreatedEvent($previous->id, $offer->id));
+
+    expect($offer->publication->scenario)->toBe(Scenario::PRICE_CHANGED)
+        ->and($offer->publications()->where('channel', 'ok')->sole()->scenario)->toBe(Scenario::SALE);
+});

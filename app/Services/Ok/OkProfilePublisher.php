@@ -119,7 +119,7 @@ final class OkProfilePublisher
 
     private function receipts(): \Illuminate\Cache\Repository
     {
-        return Cache::build(['driver' => 'file', 'path' => storage_path('app/ok-publication-receipts')]);
+        return Cache::build(['driver' => 'file', 'path' => config('services.ok.receipt_path')]);
     }
 
     private function receiptKey(Offer $offer, string $key): string

@@ -449,8 +449,8 @@ it('creates one durable VK plan when two processes handle the same event', funct
             'queue.connections.database.connection' => 'sqlite',
         ]);
         CODE;
-    $process = fn (string $code) => new Process(
-        [PHP_BINARY, '-r', $bootstrap."\n".$code, $database],
+    $process = fn (string $code, int $worker = 0) => new Process(
+        [PHP_BINARY, '-r', $bootstrap."\n".$code, $database, (string) $worker],
         base_path(),
         ['APP_ENV' => 'testing', 'APP_ROUTES_CACHE' => $database.'.routes', 'APP_CONFIG_CACHE' => $database.'.config'],
         timeout: 15,
@@ -464,14 +464,22 @@ it('creates one durable VK plan when two processes handle the same event', funct
             CODE)->mustRun();
 
         $deliver = <<<'CODE'
+            touch($argv[1].'.ready-'.$argv[2]);
             while (! file_exists($argv[1].'.start')) {
                 usleep(1000);
             }
             $app->make(App\Listeners\ProcessOfferListener::class)->handle(new App\Events\OfferCreatedEvent(null, 1));
             CODE;
         foreach (range(1, 2) as $worker) {
-            $processes[$worker] = $process($deliver);
+            $processes[$worker] = $process($deliver, $worker);
             $processes[$worker]->start();
+        }
+        $deadline = microtime(true) + 10;
+        while (! is_file($database.'.ready-1') || ! is_file($database.'.ready-2')) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('Оба процесса должны завершить загрузку Laravel до старта.');
+            }
+            usleep(1000);
         }
         touch($start);
         foreach ($processes as $worker) {
@@ -488,7 +496,7 @@ it('creates one durable VK plan when two processes handle the same event', funct
         foreach ($processes as $worker) {
             $worker->stop();
         }
-        foreach ([$start, $database] as $path) {
+        foreach ([$start, $database.'.ready-1', $database.'.ready-2', $database] as $path) {
             if (is_file($path)) {
                 unlink($path);
             }
@@ -764,7 +772,7 @@ it('reshares listings, updates a group product after a price drop and closes it 
     expect($methods)->toBe(['mediatopic.post', 'mediatopic.post', 'market.add', 'mediatopic.post', 'mediatopic.post', 'market.edit', 'market.setStatus']);
 });
 
-it('waits three days from a delayed OK moment, repeats once and stops after withdrawal', function (): void {
+it('waits three days from a delayed OK moment, repeats each cycle and stops after withdrawal', function (): void {
     $this->freezeSecond();
     $agent = postingAgent(vk: false);
     $agent->okAccount()->create(['profile_id' => '42', 'access_token' => 'fake', 'expires_at' => now()->addMonth()]);
@@ -777,10 +785,13 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
         new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["two"]}'),
         new Response(200, [], '{"photos":{"two":{"token":"opaque"}}}'),
         new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_123"}]}'),
+        new Response(200, [], '{"upload_url":"https://upload.ok.ru/photos","photo_ids":["three"]}'),
+        new Response(200, [], '{"photos":{"three":{"token":"opaque"}}}'),
+        new Response(200, [], '{"result":[{"status":"SUCCESS","id":"0_124"}]}'),
     ]);
     $this->app->instance(AgentOkAuthorization::class, new AgentOkAuthorization(new Client(['handler' => HandlerStack::create($mock)])));
     $this->mock(VkStoriesGenerator::class)
-        ->shouldReceive('generate')->twice()->andReturnUsing(function () {
+        ->shouldReceive('generate')->times(3)->andReturnUsing(function () {
             $file = tempnam(sys_get_temp_dir(), 'moment');
             file_put_contents($file, 'mock image');
 
@@ -807,7 +818,7 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     $this->travelTo($first->copy()->addDays(3)->subSecond());
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
-    expect($mock->count())->toBe(3);
+    expect($mock->count())->toBe(6);
     $this->travel(1)->seconds();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     expect($moment->refresh()->result['repeated_moment'])->toBe('0_123')
@@ -816,9 +827,17 @@ it('waits three days from a delayed OK moment, repeats once and stops after with
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
     $this->travel(71)->hours();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($mock->count())->toBe(3);
+    $this->travel(1)->hours();
+    $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($moment->refresh()->result['repeated_moment'])->toBe('0_124')
+        ->and($moment->result['moment_repeated_at'])->toBe(now()->toIso8601String())
+        ->and($mock->count())->toBe(0);
+    $beforeWithdrawal = $moment->result;
     sendPostingOffer($this, $agent, $code, status: 'снято');
     $this->travel(4)->days();
     $this->artisan('ok:publish-loop-moments')->assertSuccessful();
+    expect($moment->fresh()->result)->toBe($beforeWithdrawal);
 });
 
 it('skips OK moments without reliable publication dates', function (): void {
