@@ -47,16 +47,17 @@ it('manages groups from the groups tab and preserves large OK identifiers', func
     $this->withoutVite();
     $this->withSession(['is_admin' => true]);
     $data = ['channel' => 'ok', 'city' => '2', 'group_id' => '9007199254740993'];
-    $this->post('/misc/groups', $data)->assertRedirect('/misc?tab=groups');
+    $this->post('/misc/groups', $data)->assertRedirect('/settings/groups');
     $id = DB::table('channel_groups')->value('id');
-    $this->get('/misc?tab=groups&edit='.$id)->assertOk()
-        ->assertSee('data-tab="groups"', false)->assertSee('Одноклассники')
+    $this->get('/misc?tab=groups&edit='.$id)->assertRedirect('/settings/groups?edit='.$id);
+    $this->get('/settings/groups?edit='.$id)->assertOk()
+        ->assertSee('aria-current="page"', false)->assertSee('Одноклассники')
         ->assertSee('value="9007199254740993"', false)->assertSee('Сохранить');
 
     $changed = ['channel' => 'vk', 'city' => 1, 'group_id' => 222];
-    $this->put('/misc/groups/'.$id, $changed)->assertRedirect('/misc?tab=groups');
+    $this->put('/misc/groups/'.$id, $changed)->assertRedirect('/settings/groups');
     $this->assertDatabaseHas('channel_groups', $changed + ['id' => $id]);
-    $this->delete('/misc/groups/'.$id)->assertRedirect('/misc?tab=groups');
+    $this->delete('/misc/groups/'.$id)->assertRedirect('/settings/groups');
     $this->assertDatabaseCount('channel_groups', 0);
     $this->delete('/misc/groups/'.$id)->assertNotFound();
 });

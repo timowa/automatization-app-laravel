@@ -422,6 +422,7 @@
             </div>
             <form id="agent-settings-form" method="POST" class="flex flex-1 flex-col px-6 py-5 overflow-y-auto">
                 <div class="space-y-5">
+                    @include('partials.agent-message-chart')
                     <div>
                         <label class="inline-flex items-center gap-2">
                             <input type="checkbox" name="wish_happy_birthday_male" value="1" class="rounded border-gray-300">
@@ -786,7 +787,12 @@
             window.requestAnimationFrame(updateStickyScrollbar);
             window.setTimeout(updateStickyScrollbar, 100);
 
-            // --- settings offcanvas ---
+        })();
+    </script>
+    <script>
+        // Settings and delivery counts remain available if the table CDN is offline.
+        (function () {
+            const tableEl = document.getElementById('agents-table');
             const root = document.getElementById('agent-settings-offcanvas');
             const backdrop = root.querySelector('[data-offcanvas-backdrop]');
             const panel = root.querySelector('[data-offcanvas-panel]');
@@ -916,7 +922,54 @@
                 }
             }
 
+            const chart = form.querySelector('[data-message-chart]');
+            const plot = chart.querySelector('ol');
+            const chartStatus = chart.querySelector('[role="status"]');
+            let chartRequest;
+
+            async function loadMessageChart(agentId) {
+                chartRequest?.abort();
+                chartRequest = new AbortController();
+                const { signal } = chartRequest;
+                plot.replaceChildren();
+                chartStatus.textContent = 'Загрузка…';
+                try {
+                    const response = await fetch('/agents/' + agentId + '/message-statistics', {
+                        signal,
+                        headers: { Accept: 'application/json' },
+                    });
+                    if (!response.ok || response.redirected) throw new Error();
+                    const days = await response.json();
+                    if (signal.aborted) return;
+
+                    const peak = Math.max(1, ...days.flatMap(day => [day.birthday, day.welcome]));
+                    chartStatus.textContent = '';
+                    for (const day of days) {
+                        const column = document.createElement('li');
+                        for (const key of ['birthday', 'welcome']) {
+                            const bar = document.createElement('span');
+                            bar.className = key;
+                            bar.style.height = (day[key] / peak * 60) + 'px';
+                            const count = document.createElement('b');
+                            count.textContent = day[key];
+                            bar.append(count);
+                            column.append(bar);
+                        }
+                        const date = document.createElement('small');
+                        date.textContent = day.date;
+                        column.append(date);
+                        column.setAttribute('aria-label', day.date + ', поздравления: ' + day.birthday
+                            + ', автоприветствия: ' + day.welcome);
+                        plot.append(column);
+                    }
+                } catch {
+                    if (!signal.aborted) chartStatus.textContent = 'Не удалось загрузить данные';
+                }
+            }
+
             function openOffcanvas(row) {
+                loadMessageChart(row.dataset.agentId);
+                form.scrollTop = 0;
                 currentRow = row;
                 removeWelcomeCard = false;
                 title.textContent = row.dataset.agentName || '';
@@ -954,13 +1007,14 @@
                     backdrop.classList.add('opacity-100');
                     panel.classList.remove('translate-x-full');
                 });
-                maleCheckbox.focus();
+                maleCheckbox.focus({ preventScroll: true });
             }
 
             function closeOffcanvas() {
                 if (uploadOverlay && !uploadOverlay.classList.contains('hidden')) {
                     return;
                 }
+                chartRequest?.abort();
                 backdrop.classList.add('opacity-0');
                 backdrop.classList.remove('opacity-100');
                 panel.classList.add('translate-x-full');

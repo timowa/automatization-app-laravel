@@ -9,27 +9,12 @@
     @stack('styles')
 </head>
 <body class="bg-gray-100 text-gray-800">
-    <div class="min-h-screen">
+    <div @class(['min-h-screen', 'admin-shell' => session('is_admin')])>
         @if (session('is_admin'))
-            <nav class="bg-white shadow">
-                <div class="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
-                    <div class="flex gap-6">
-                        <a href="/agents" class="font-bold text-lg">Агенты</a>
-                        <a href="/offers" class="font-bold text-lg">Офферы</a>
-                        <a href="/misc" class="font-bold text-lg">Прочее</a>
-                    </div>
-                    <div class="flex items-center gap-4">
-                        @include('partials.version-menu')
-                        <form action="/logout" method="POST" class="inline">
-                            @csrf
-                            <button type="submit" class="text-sm text-red-600 hover:underline">Выйти</button>
-                        </form>
-                    </div>
-                </div>
-            </nav>
+            @include('partials.sidebar')
         @endif
 
-        <main class="w-full max-w-9/10 mx-auto px-4 py-6">
+        <main @class(['mx-auto', 'w-full max-w-9/10 px-4 py-6' => !session('is_admin')])>
             @yield('content')
         </main>
     </div>

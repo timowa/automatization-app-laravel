@@ -1,4 +1,4 @@
-<div class="misc-panel hidden space-y-6" data-panel="groups">
+<div class="space-y-6">
     <div>
         <h2 class="text-lg font-semibold">Группы для публикаций</h2>
         <p class="mt-1 text-sm text-gray-600">Список общий для всех агентов. Объекты из Абакана публикуются в группах обоих городов, из Кызыла — только в кызыльских.</p>
@@ -42,7 +42,7 @@
                 {{ $editingGroup ? 'Сохранить' : 'Добавить группу' }}
             </button>
             @if ($editingGroup)
-                <a href="{{ route('misc', ['tab' => 'groups']) }}" class="px-3 py-2 text-sm text-gray-600 hover:underline">Отмена</a>
+                <a href="{{ route('settings.section', ['section' => 'groups']) }}" class="px-3 py-2 text-sm text-gray-600 hover:underline">Отмена</a>
             @endif
         </div>
         @foreach ($errors->all() as $message)
@@ -66,7 +66,7 @@
                                 <div class="font-medium tabular-nums">{{ $row->group_id }}</div>
                                 <div class="text-gray-500">{{ \App\Enums\City::tryFrom($row->city)?->label() ?? 'Город не указан' }}</div>
                             </div>
-                            <a href="{{ route('misc', ['tab' => 'groups', 'edit' => $row->id]) }}" class="text-blue-700 hover:underline">Изменить</a>
+                            <a href="{{ route('settings.section', ['section' => 'groups', 'edit' => $row->id]) }}" class="text-blue-700 hover:underline">Изменить</a>
                             <form method="POST" action="{{ route('misc.groups.destroy', $row->id) }}"
                                   onsubmit="return confirm('Удалить группу {{ $row->group_id }} из списка «{{ $channel->label() }}»?')">
                                 @csrf

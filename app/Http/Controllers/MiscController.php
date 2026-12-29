@@ -24,33 +24,61 @@ use Illuminate\View\View;
 
 class MiscController extends Controller
 {
+    public function legacy(Request $request): RedirectResponse
+    {
+        $section = $request->query('tab');
+        if (! is_string($section) || ! isset(config('admin-settings')[$section])) {
+            $section = 'birthday';
+        }
+
+        $params = ['section' => $section];
+        if ($section === 'groups' && $request->integer('edit') > 0) {
+            $params['edit'] = $request->integer('edit');
+        }
+
+        return redirect()->route('settings.section', $params);
+    }
+
     public function index(
         Request $request,
+        string $section,
         ChannelGroupDirectory $groups,
         StandardTextService $texts,
         StandardCommentService $comments,
         VkVideoSettings $videoSettings,
     ): View {
-        $allGroups = $groups->all();
-        $editing = $request->integer('edit');
+        $data = match ($section) {
+            'groups' => $this->groupData($groups, $request->integer('edit')),
+            'video' => ['videoSettings' => $videoSettings->get()],
+            'comments' => [
+                'comments' => $comments->allOrdered(),
+                'commentPlaceholders' => StandardTextRenderer::placeholders(forComment: true),
+            ],
+            default => [
+                'texts' => $texts->allBodiesByKey(),
+                'placeholders' => StandardTextRenderer::placeholders(),
+                'keys' => [
+                    'birthday_male' => StandardTextKey::BirthdayWishMale->value,
+                    'birthday_female' => StandardTextKey::BirthdayWishFemale->value,
+                    'birthday_discount' => StandardTextKey::BirthdayDiscount->value,
+                    'welcome' => StandardTextKey::FriendRequestWelcome->value,
+                ],
+            ],
+        };
 
-        return view('misc', [
-            'videoSettings' => $videoSettings->get(),
+        return view('misc', ['section' => $section] + $data);
+    }
+
+    private function groupData(ChannelGroupDirectory $groups, int $editing): array
+    {
+        $allGroups = $groups->all();
+
+        return [
             'groups' => $allGroups->groupBy('channel'),
             'editingGroup' => $editing ? $allGroups->firstWhere('id', $editing) : null,
             'groupChannels' => PostingChannel::cases(),
             'cities' => City::cases(),
-            'texts' => $texts->allBodiesByKey(),
-            'comments' => $comments->allOrdered(),
-            'placeholders' => StandardTextRenderer::placeholders(),
-            'commentPlaceholders' => StandardTextRenderer::placeholders(forComment: true),
-            'keys' => [
-                'birthday_male' => StandardTextKey::BirthdayWishMale->value,
-                'birthday_female' => StandardTextKey::BirthdayWishFemale->value,
-                'birthday_discount' => StandardTextKey::BirthdayDiscount->value,
-                'welcome' => StandardTextKey::FriendRequestWelcome->value,
-            ],
-        ]);
+        ];
     }
 
     public function updateVideo(Request $request, VkVideoSettings $settings): RedirectResponse
@@ -64,7 +92,7 @@ class MiscController extends Controller
             $request->boolean('delete_on_archive'),
         );
 
-        return redirect()->route('misc', ['tab' => 'video'])->with('video_saved', 'Настройки видео сохранены.');
+        return redirect()->route('settings.section', ['section' => 'video'])->with('video_saved', 'Настройки видео сохранены.');
     }
 
     public function updateText(

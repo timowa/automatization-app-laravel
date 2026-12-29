@@ -6,6 +6,7 @@ use App\Http\Controllers\AgentOkController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChannelGroupController;
 use App\Http\Controllers\ChangelogController;
+use App\Http\Controllers\MessageStatisticsController;
 use App\Http\Controllers\MiscController;
 use App\Http\Controllers\OfferAdminController;
 use App\Http\Controllers\OfferController;
@@ -32,6 +33,7 @@ Route::middleware(AdminAuthMiddleware::class)->group(function () {
         $home->middleware(HandleOkCallbackOnHome::class)->block(15, 15);
     }
     Route::get('/agents', [AgentController::class, 'list']);
+    Route::get('/agents/{agent}/message-statistics', MessageStatisticsController::class)->whereNumber('agent');
     Route::get('/agents/create', [AgentController::class, 'create']);
     Route::post('/agents', [AgentController::class, 'store']);
     Route::get('/agents/edit/{id}', [AgentController::class, 'edit'])->name('agents.edit');
@@ -58,7 +60,9 @@ Route::middleware(AdminAuthMiddleware::class)->group(function () {
     Route::get('/offers/{offer}/tasks', [OfferAdminController::class, 'tasks'])->whereNumber('offer')->name('offers.tasks');
     Route::get('/offers/{offer}/status', [OfferAdminController::class, 'status'])->whereNumber('offer')->name('offers.status');
     Route::post('/offers/{offer}/retry', [OfferAdminController::class, 'retry'])->whereNumber('offer')->name('offers.retry');
-    Route::get('/misc', [MiscController::class, 'index'])->name('misc');
+    Route::get('/misc', [MiscController::class, 'legacy'])->name('misc');
+    Route::get('/settings/{section}', [MiscController::class, 'index'])
+        ->whereIn('section', array_keys(config('admin-settings')))->name('settings.section');
     Route::put('/misc/video', [MiscController::class, 'updateVideo'])->name('misc.video.update');
     Route::post('/misc/groups', [ChannelGroupController::class, 'store'])->name('misc.groups.store');
     Route::put('/misc/groups/{group}', [ChannelGroupController::class, 'update'])->whereNumber('group')->name('misc.groups.update');

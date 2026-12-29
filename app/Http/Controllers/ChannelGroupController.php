@@ -34,6 +34,6 @@ final class ChannelGroupController extends Controller
 
     private function backToGroups(string $message): RedirectResponse
     {
-        return redirect()->route('misc', ['tab' => 'groups'])->with('group_status', $message);
+        return redirect()->route('settings.section', ['section' => 'groups'])->with('group_status', $message);
     }
 }

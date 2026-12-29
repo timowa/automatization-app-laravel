@@ -69,32 +69,38 @@ class MiscStandardTextsTest extends TestCase
         $this->withSession(['is_admin' => true]);
         foreach ([[1, 0], [0, 1], [1, 1], [0, 0]] as [$upload, $delete]) {
             $this->put('/misc/video', ['upload_enabled' => (string) $upload, 'delete_on_archive' => (string) $delete])
-                ->assertRedirect('/misc?tab=video')->assertSessionHasNoErrors();
+                ->assertRedirect('/settings/video')->assertSessionHasNoErrors();
             $this->assertDatabaseCount('vk_video_settings', 1);
             $this->assertDatabaseHas('vk_video_settings', ['upload_enabled' => $upload, 'delete_on_archive' => $delete]);
         }
-        $this->get('/misc?tab=video')->assertOk()
+        $this->get('/settings/video')->assertOk()
             ->assertSee('Загружать видео в профиль ВКонтакте')
             ->assertDontSee('Добавлять видео к посту после успешной загрузки')
             ->assertSee('Удалять видео после архивации объекта');
     }
 
-    public function test_misc_page_requires_admin_and_shows_tabs(): void
+    public function test_settings_pages_require_admin_and_only_render_the_requested_section(): void
     {
-        $this->withoutVite();
+        $this->get('/misc')->assertRedirect('/login');
+        foreach (array_keys(config('admin-settings')) as $section) {
+            $this->get('/settings/'.$section)->assertRedirect('/login');
+        }
 
-        $this->get('/misc')->assertRedirect();
+        $this->withSession(['is_admin' => true]);
+        $this->get('/misc')->assertRedirect('/settings/birthday');
+        $this->get('/settings/invalid')->assertNotFound();
+        foreach (array_keys(config('admin-settings')) as $section) {
+            $this->get('/misc?tab='.$section)->assertRedirect('/settings/'.$section);
+            $this->get('/settings/'.$section)->assertOk()
+                ->assertSee('id="sidebar-toggle"', false)
+                ->assertSee('href="'.route('settings.section', $section).'" aria-current="page"', false)
+                ->assertDontSee('role="tablist"', false);
+        }
 
-        $response = $this->withSession(['is_admin' => true])->get('/misc');
-        $response->assertOk();
-        $response->assertSee('Поздравления с ДР', false);
-        $response->assertSee('Скидка на ДР', false);
-        $response->assertSee('Автоприветствие', false);
-        $response->assertSee('Комментарии', false);
-        $response->assertSee('Ссылка на сайт', false);
-        $response->assertSee('data-placeholder="{{site_url}}"', false);
-        $response->assertSee('Имя агента', false);
-        $response->assertSee('Прочее', false);
+        $this->get('/settings/comments')->assertSee('data-placeholder="{{site_url}}"', false)
+            ->assertSee('Ссылка на сайт')->assertDontSee('id="text-birthday-male"', false);
+        $this->get('/settings/birthday')->assertSee('Имя агента')
+            ->assertDontSee('data-comment-editor>', false);
     }
 
     public function test_can_update_standard_text_via_ajax(): void

@@ -189,6 +189,7 @@ class FriendRequestWelcomeTest extends TestCase
         $request->refresh();
         $this->assertNotNull($request->message_id);
         $this->assertGreaterThan(1, $request->message_id);
+        $this->assertSame(today()->toDateString(), $request->welcome_sent_on);
 
         $sendCall = collect($fake->calls)->first(
             fn (array $call): bool => $call['method'] === 'sendDirectMessage'

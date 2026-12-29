@@ -310,6 +310,7 @@ class ProcessFriendRequestWelcomeJob implements ShouldBeUnique, ShouldQueue
                 ->whereNull('message_id')
                 ->update([
                     'message_id' => $messageId,
+                    'welcome_sent_on' => now()->toDateString(),
                     'updated_at' => now(),
                 ]);
 

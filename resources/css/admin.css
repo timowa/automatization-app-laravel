@@ -1,0 +1,191 @@
+.admin-shell {
+    background: #f3f7fd;
+    color: #162d50;
+    min-height: 100vh;
+    padding-left: 232px;
+}
+.admin-shell main { padding: 32px clamp(16px, 3vw, 48px); max-width: 1760px }
+.admin-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 232px;
+    background: white;
+    border-right: 1px solid #dde6f4;
+    padding: 24px 16px;
+    z-index: 30;
+}
+.admin-brand, .admin-sidebar nav :is(a, summary), .admin-account {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.admin-brand { font-weight: 750; font-size: 19px; padding-inline: 10px }
+.admin-sidebar nav { margin-top: 40px }
+.admin-sidebar nav :is(a, summary) {
+    color: #50637e;
+    padding: 13px 16px;
+    margin-bottom: 6px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 15px;
+}
+.admin-sidebar nav :is(a, summary):hover { background: #f3f7fd }
+.admin-sidebar nav :is(a, summary)[aria-current] { color: #165ad8; background: #e9f1ff }
+.admin-account {
+    position: absolute;
+    bottom: 20px;
+    inset-inline: 16px;
+    justify-content: space-between;
+    padding: 16px 8px 0;
+    border-top: 1px solid #e0e8f3;
+    font-size: 14px;
+}
+.admin-account form button:hover { color: #b91c1c }
+.admin-account #product-version-dropdown {
+    inset: auto auto 100% 0;
+    max-height: 70vh;
+    overflow: auto;
+}
+#settings-menu summary { cursor: pointer; list-style: none }
+#settings-menu summary::-webkit-details-marker { display: none }
+#settings-menu.is-current summary { color: #165ad8 }
+.settings-arrow { margin-left: auto }
+#settings-menu[open] .settings-arrow { transform: rotate(180deg) }
+.admin-sidebar nav .settings-links a {
+    font-size: 13px;
+    font-weight: 500;
+    margin: 2px 0;
+    padding: 9px 8px 9px 16px;
+}
+.settings-links { margin-left: 24px; border-left: 1px solid #d5e2f5; padding-left: 5px }
+#menu-switch, #sidebar-toggle, .admin-account form svg { display: none }
+@media (width > 960px) and (height > 440px) {
+    .admin-shell:not(.sidebar-collapsed) .admin-sidebar nav {
+        max-height: calc(100dvh - 195px);
+        overflow-y: auto;
+    }
+    .sidebar-collapsed .settings-arrow,
+    .sidebar-collapsed #settings-menu[open] .menu-label { display: none }
+    .sidebar-collapsed #settings-menu[open] summary { background: #e9f1ff; color: #165ad8 }
+    .sidebar-collapsed .settings-links {
+        position: absolute;
+        top: min(204px, 100dvh - 292px);
+        left: calc(100% + 6px);
+        width: 222px;
+        margin: 0;
+        background: white;
+        padding: 8px;
+        border: 1px solid #dde6f4;
+        border-radius: 14px;
+        box-shadow: 0 6px 24px #163d751a;
+    }
+    #sidebar-toggle {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 26px;
+        right: -15px;
+        width: 30px;
+        height: 30px;
+        background: white;
+        border: 1px solid #d5e2f5;
+        border-radius: 50%;
+        box-shadow: 0 2px 5px #16478512;
+        color: #315eac;
+        cursor: pointer;
+    }
+    #sidebar-toggle:is(:hover, :focus-visible) { color: white; background: #2264e8 }
+    .sidebar-collapsed #sidebar-toggle svg { transform: rotate(180deg) }
+    .admin-shell.sidebar-collapsed { padding-left: 80px }
+    .sidebar-collapsed .admin-sidebar { width: 80px; padding-inline: 10px }
+    .sidebar-collapsed .admin-brand { justify-content: center; padding: 0 }
+    .sidebar-collapsed .menu-label { display: none }
+    .sidebar-collapsed .admin-account {
+        flex-direction: column;
+        inset-inline: 8px;
+        padding-inline: 0;
+    }
+    .sidebar-collapsed #product-version-toggle { flex-direction: column; gap: 2px }
+    .sidebar-collapsed .admin-account form svg { display: block }
+    .sidebar-collapsed .admin-account form button,
+    .sidebar-collapsed .admin-sidebar nav :is(nav > a, summary) {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 100%;
+        padding: 12px;
+        cursor: pointer;
+    }
+    .sidebar-collapsed .admin-sidebar :is(nav > a, summary, form button):is(:hover, :focus-visible) .menu-label {
+        display: block;
+        position: absolute;
+        left: calc(100% + 14px);
+        padding: 6px 10px;
+        background: #162d50;
+        color: white;
+        border-radius: 6px;
+        font-size: 13px;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+}
+@media (max-width: 960px), (max-height: 440px) {
+    .admin-shell { padding-left: 0 }
+    .admin-sidebar { position: relative; width: 100%; padding: 14px; border-bottom: 1px solid #dde6f4 }
+    #menu-switch { display: block; margin-left: auto; font-size: 14px; color: #165ad8; padding: 8px }
+    #admin-menu:not(.is-open) { display: none }
+    .admin-sidebar nav { margin-top: 16px }
+    .admin-account { position: static }
+}
+.agent-message-chart {
+    background: #f6f9ff;
+    border: 1px solid #dae7fa;
+    border-radius: 12px;
+    padding: 12px 8px;
+    font-size: 12px;
+    color: #34496b;
+}
+.agent-message-chart h3 { font-size: 14px; font-weight: 650; margin-bottom: 6px }
+.agent-message-chart div { display: flex; flex-wrap: wrap; gap: 3px 12px }
+.agent-message-chart .birthday { --color: #225bdd }
+.agent-message-chart .welcome { --color: #0898bc }
+.agent-message-chart div span::before {
+    content: "";
+    display: inline-block;
+    background: var(--color);
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    margin-right: 5px;
+}
+.agent-message-chart p:not(:empty) { padding: 40px 0; text-align: center }
+.agent-message-chart ol { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)) }
+.agent-message-chart li {
+    display: flex;
+    position: relative;
+    height: 104px;
+    padding-bottom: 20px;
+    justify-content: center;
+    gap: 10%;
+    align-items: end;
+    background: linear-gradient(#dae7fa,#dae7fa) bottom 19px left / 100% 1px no-repeat;
+}
+.agent-message-chart li span {
+    position: relative;
+    background: var(--color);
+    width: 25%;
+    border-radius: 3px 3px 0 0;
+}
+.agent-message-chart b, .agent-message-chart small {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    bottom: 0;
+}
+.agent-message-chart b { bottom: 100%; color: var(--color); font-weight: 600 }
+@media (max-width: 420px) {
+    #agent-settings-form { padding-inline: 12px }
+    .agent-message-chart b { font-size: 9px }
+    .agent-message-chart li { gap: 22% }
+}
