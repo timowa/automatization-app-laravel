@@ -85,6 +85,22 @@ final class MetricsTest extends TestCase
         }
     }
 
+    public function test_processing_limits_depend_on_the_operation(): void
+    {
+        $this->freezeTime();
+        foreach (['vk_post' => 120, 'vk_delete_archive_video' => 150, 'vk_story' => 210,
+            'vk_upload_video' => 240, 'ok_upload_video' => 240, 'vk_upload_images' => 630] as $type => $limit) {
+            foreach ([$limit - 1, $limit] as $age) {
+                PublicationTask::factory()->withStatus(PublicationTaskStatus::PROCESSING)->create([
+                    'type' => $type, 'updated_at' => now()->subSeconds($age),
+                ]);
+            }
+            $this->withToken('metrics-secret')->get('/metriks')->assertOk()
+                ->assertSee('vk19_task_processing_threshold_seconds{type="'.$type.'"} '.$limit."\n", false)
+                ->assertSee('vk19_stuck_tasks{type="'.$type.'"} 1'."\n", false);
+        }
+    }
+
     public function test_queue_and_task_snapshots_are_read_only_and_have_bounded_labels(): void
     {
         $this->freezeTime();

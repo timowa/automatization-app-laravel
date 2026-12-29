@@ -51,6 +51,16 @@ final class ServerMetrics
                 $metrics->add("cgroup_memory_{$name}_bytes", "Application cgroup memory $name.", (int) $bytes);
             }
         }
+        $memoryStat = $this->read('/sys/fs/cgroup/memory.stat');
+        foreach (['anon', 'file', 'kernel'] as $field) {
+            if (preg_match("/^{$field}\s+(\d+)$/m", $memoryStat, $match)) {
+                $metrics->add("cgroup_memory_{$field}_bytes", "Container memory attributed to $field.", (int) $match[1]);
+            }
+        }
+        if (PHP_SAPI === 'fpm-fcgi' && ($processes = glob('/proc/[0-9]*/comm'))) {
+            $workers = array_filter($processes, fn (string $path): bool => str_starts_with($this->read($path), 'php-fpm'));
+            $metrics->add('fpm_processes', 'PHP-FPM processes including master.', count($workers));
+        }
         $cpu = $this->read('/sys/fs/cgroup/cpu.stat');
         foreach (['usage', 'throttled'] as $name) {
             if (preg_match("/^{$name}_usec (\\d+)/m", $cpu, $match)) {

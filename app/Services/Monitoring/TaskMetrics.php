@@ -37,11 +37,30 @@ final class TaskMetrics
     public function publications(PrometheusText $metrics): void
     {
         $threshold = config('metrics.stuck_seconds');
-        $this->delays($metrics, $threshold);
+        $limits = [];
+        $bindings = [];
+        foreach (PublicationTaskType::cases() as $type) {
+            $seconds = match ($type) {
+                PublicationTaskType::VK_UPLOAD_IMAGES => 630,
+                PublicationTaskType::VK_UPLOAD_VIDEO, PublicationTaskType::OK_UPLOAD_VIDEO => 240,
+                PublicationTaskType::VK_STORY, PublicationTaskType::VK_LOOP_STORY,
+                PublicationTaskType::VK_CREATE_PRODUCT, PublicationTaskType::OK_MOMENT,
+                PublicationTaskType::OK_PRODUCT => 210,
+                PublicationTaskType::VK_DELETE_ARCHIVE_VIDEO => 150,
+                default => 120,
+            };
+            $metrics->add('task_processing_threshold_seconds', 'Processing age limit per task type.', $seconds, ['type' => $type->value]);
+            $limits[] = 'WHEN ? THEN ?';
+            $bindings[] = $type->value;
+            $bindings[] = now()->subSeconds($seconds)->toDateTimeString();
+        }
+        $bindings[] = now()->subSeconds($threshold)->toDateTimeString();
+        $cutoff = 'CASE type '.implode(' ', $limits).' ELSE ? END';
+        $this->delays($metrics, $threshold, $cutoff, $bindings);
         $this->completion($metrics);
         $rows = DB::table('publication_tasks')
             ->selectRaw('/*+ MAX_EXECUTION_TIME(2000) */ type, status, COUNT(*) AS amount')
-            ->selectRaw('SUM(CASE WHEN updated_at <= ? THEN 1 ELSE 0 END) AS stale', [now()->subSeconds($threshold)])
+            ->selectRaw("SUM(CASE WHEN updated_at <= ($cutoff) THEN 1 ELSE 0 END) AS stale", $bindings)
             ->groupBy('type', 'status')
             ->get();
 
@@ -55,7 +74,7 @@ final class TaskMetrics
             }
         }
 
-        $metrics->add('task_stuck_threshold_seconds', 'Age threshold for processing tasks.', $threshold);
+        $metrics->add('task_stuck_threshold_seconds', 'Fallback age for unknown tasks, dispatch and recurring stories.', $threshold);
         $types = array_column(PublicationTaskType::cases(), 'value');
         $statuses = array_fill_keys(array_column(PublicationTaskStatus::cases(), 'value'), 0);
         foreach (array_unique([...$types, ...array_keys($counts)]) as $type) {
@@ -99,7 +118,7 @@ final class TaskMetrics
         }
     }
 
-    private function delays(PrometheusText $metrics, int $threshold): void
+    private function delays(PrometheusText $metrics, int $threshold, string $processingCutoff, array $bindings): void
     {
         // UNION исключает повтор одного узла даже при ошибочной циклической зависимости.
         $blocked = DB::selectOne(<<<'SQL'
@@ -129,7 +148,7 @@ final class TaskMetrics
         $oldest = null;
         $rows = DB::table('publication_tasks')->whereNotNull('result')
             ->where(fn ($query) => $query->where('status', 'failed')
-                ->orWhere(fn ($query) => $query->where('status', 'processing')->where('updated_at', '<=', $cutoff)))
+                ->orWhere(fn ($query) => $query->where('status', 'processing')->whereRaw("updated_at <= ($processingCutoff)", $bindings)))
             ->select('result', 'updated_at')->cursor();
         foreach ($rows as $row) {
             $result = json_decode($row->result, true);
