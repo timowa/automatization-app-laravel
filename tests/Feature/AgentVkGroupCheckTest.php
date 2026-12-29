@@ -59,10 +59,11 @@ it('uses one execute with the selected VK user and rejects incomplete responses'
     $request = $mock->getLastRequest();
     expect($mock->count())->toBe(0)
         ->and($request->getUri()->getPath())->toContain('execute')
-        ->and((string) $request->getBody())->toContain('API.groups.get', '"user_id": 5234', 'admin,editor,moder');
+        ->and((string) $request->getBody())->toContain('API.groups.get', '"user_id": 5234', '"filter": "admin,editor"', '"extended": 1', '"fields": "can_post"');
 })->with([
-    [['response' => ['count' => 2, 'items' => [111, 999]]], true],
-    [['response' => ['count' => 2, 'items' => [111]]], false],
+    [['response' => ['count' => 2, 'items' => [['id' => 111, 'can_post' => 1], ['id' => 222, 'can_post' => 0]]]], true],
+    [['response' => ['count' => 2, 'items' => [['id' => 111, 'can_post' => 1]]]], false],
+    [['response' => ['count' => 1, 'items' => [111]]], false],
     [['response' => false, 'execute_errors' => [['error_code' => 5]]], false],
 ]);
 

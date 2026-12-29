@@ -20,7 +20,6 @@ use VK\Client\VKApiClient;
 use VK\Client\VKApiError;
 use VK\Enums\Stories\UploadLinkText;
 use VK\Exceptions\Api\ExceptionMapper;
-use VK\Exceptions\Api\VKApiAccessGroupsException;
 use VK\Exceptions\Api\VKApiWallAddPostException;
 use VK\Exceptions\Api\VKApiWallAdsPostLimitReachedException;
 use VK\Exceptions\Api\VKApiWallAdsPublishedException;
@@ -554,17 +553,29 @@ class VkApiService
     /**
      * @throws VKClientException
      * @throws VKApiException
-     * @throws VKApiAccessGroupsException
      * @throws Exception
      */
     public function repostTargetGroups(int $userId, array $groupIds): array
     {
-        $userGroupsResponse = $this->client->groups()->get($this->token, [
-            'user_id' => $userId,
-            'filter' => 'admin,editor,moder',
-        ]);
+        $batch = $this->executeCall(<<<VKSCRIPT
+            return API.groups.get({"user_id": {$userId}, "filter": "admin,editor", "extended": 1, "fields": "can_post", "count": 1000});
+            VKSCRIPT);
+        $groups = $batch['response'];
+        $items = $groups['items'] ?? null;
+        if ($batch['execute_errors'] !== []) {
+            $error = $batch['execute_errors'][0];
+            $message = $error['error_msg'] ?? null;
+            throw new VKClientException(
+                'groups.get: '.(is_string($message) ? $this->redactSecrets($message) : 'Ошибка без описания'),
+                (int) ($error['error_code'] ?? 0),
+            );
+        }
+        if (! is_array($items) || ! array_is_list($items)
+            || ($groups['count'] ?? null) !== count($items)) {
+            throw new VKClientException('ВКонтакте не вернул полный список групп.');
+        }
 
-        return self::groupIdsUserCanPost($userGroupsResponse['items'] ?? [], $groupIds);
+        return self::groupIdsUserCanPost($items, $groupIds);
     }
 
     /** @param list<int> $groupIds Groups already filtered by the agent's VK roles. */
@@ -597,7 +608,7 @@ VKSCRIPT;
     }
 
     /**
-     * @param  list<int|string|array<string, mixed>>  $items
+     * @param  list<array<string, mixed>>  $items
      * @param  list<int|string>  $groupIds
      * @return list<int>
      */
@@ -607,8 +618,11 @@ VKSCRIPT;
         $matched = [];
 
         foreach ($items as $item) {
-            $id = is_array($item) ? (int) ($item['id'] ?? 0) : (int) $item;
-            if ($id > 0 && in_array($id, $allowed, true)) {
+            $id = $item['id'] ?? null;
+            if (! is_int($id) || $id <= 0) {
+                throw new VKClientException('ВКонтакте вернул неверный номер группы.');
+            }
+            if (in_array($item['can_post'] ?? null, [1, true], true) && in_array($id, $allowed, true)) {
                 $matched[] = $id;
             }
         }
@@ -1144,32 +1158,7 @@ VKSCRIPT;
      */
     public function groupAvailability(int $userId, array $groupIds): array
     {
-        $batch = $this->executeCall(<<<VKSCRIPT
-            return API.groups.get({"user_id": {$userId}, "filter": "admin,editor,moder", "extended": 0, "count": 1000});
-            VKSCRIPT);
-        $groups = $batch['response'];
-        $items = $groups['items'] ?? null;
-        if ($batch['execute_errors'] !== []) {
-            $error = $batch['execute_errors'][0];
-            $message = $error['error_msg'] ?? null;
-            throw new VKClientException(
-                'groups.get: '.(is_string($message) ? $this->redactSecrets($message) : 'Ошибка без описания'),
-                (int) ($error['error_code'] ?? 0),
-            );
-        }
-        if (! is_array($items) || ! array_is_list($items)
-            || ($groups['count'] ?? null) !== count($items)) {
-            throw new VKClientException('ВКонтакте не вернул полный список групп.');
-        }
-
-        $available = [];
-        foreach ($items as $id) {
-            if (! is_int($id) || $id <= 0) {
-                throw new VKClientException('ВКонтакте вернул неверный номер группы.');
-            }
-            $available[$id] = true;
-        }
-
+        $available = array_fill_keys($this->repostTargetGroups($userId, $groupIds), true);
         $result = [];
         foreach ($groupIds as $id) {
             $result[$id] = isset($available[$id]);

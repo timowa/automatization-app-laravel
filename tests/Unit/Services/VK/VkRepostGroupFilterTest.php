@@ -2,25 +2,19 @@
 
 declare(strict_types=1);
 
-namespace Tests\Unit\Services\VK;
-
 use App\Services\Vk\VkApiService;
-use PHPUnit\Framework\TestCase;
 
-class VkRepostGroupFilterTest extends TestCase
-{
-    public function test_keeps_only_numeric_ids_the_user_can_post_to(): void
-    {
-        $matched = VkApiService::groupIdsUserCanPost(
-            [239430475, '100', ['id' => 200], ['name' => 'без id']],
-            ['239430475', 200, 300],
-        );
+it('selects only configured VK repost groups with explicit posting permission', function (): void {
+    $items = [
+        ['id' => 1, 'can_post' => 1],
+        ['id' => 2, 'can_post' => true],
+        ['id' => 3, 'can_post' => 0],
+        ['id' => 4, 'can_post' => false],
+        ['id' => 5],
+        ['id' => 6, 'can_post' => 1],
+        ['id' => 1, 'can_post' => 1],
+    ];
 
-        $this->assertSame([239430475, 200], $matched);
-    }
-
-    public function test_returns_empty_list_when_user_has_no_matching_groups(): void
-    {
-        $this->assertSame([], VkApiService::groupIdsUserCanPost([1, 2], [239430475]));
-    }
-}
+    expect(VkApiService::groupIdsUserCanPost($items, ['1', 2, 3, 4, 5]))->toBe([1, 2])
+        ->and(VkApiService::groupIdsUserCanPost($items, [3, 4, 5]))->toBe([]);
+});
